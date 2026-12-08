@@ -1,0 +1,18 @@
+[Unit]
+Description=Local Qwen3-Coder model for ARTEX
+Requires=docker.service
+After=docker.service
+RequiresMountsFor=/mnt/k/models/qwen3-coder-30b-abliterated
+
+[Service]
+Type=simple
+User=ryanc
+Group=ryanc
+WorkingDirectory=/home/ryanc/research/llama.cpp
+ExecStart=/home/ryanc/research/llama.cpp/build/bin/llama-server --model /mnt/k/models/qwen3-coder-30b-abliterated/Huihui-Qwen3-Coder-30B-A3B-Instruct-abliterated.Q4_K_M.gguf --alias qwen3-coder-local --host 172.18.0.1 --port 8000 --api-key-file /home/ryanc/.config/artex-llm/api.key --jinja --ctx-size 16384 --parallel 1 --threads 8 --threads-batch 8 --n-gpu-layers 0 --load-mode none --lazy-mode off --predict 2048 --metrics
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=60
+
+[Install]
+WantedBy=multi-user.target

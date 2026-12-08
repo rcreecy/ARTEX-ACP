@@ -17,6 +17,7 @@
 | Evidence activity translation | ACP tool-call and tool-update notifications are persisted as ARTEX `tool_use`/`tool_result` activities with task/session provenance | complete |
 | ARTEX evidence persistence | PostgreSQL-backed test verifies `tool_use`, `tool_result`, and terminal `result` rows for one synthetic task | test added; deployment run pending |
 | Opt-in worker routing | `ARTEX_CODEX_ACP_WORKER=1` routes claimed worker intents through ACP; planner and Norma path remain default | implementation complete; end-to-end test added |
+| ARTEX restart reconciliation | Test closes/recreates the manager, reloads the task, resumes the persisted ACP session, and verifies context | test added; deployment run pending |
 | Norma compatibility | Existing `agent` and `db` tests pass; planner/worker/provider code is unchanged | complete |
 
 ## Operation
@@ -37,6 +38,12 @@ The PostgreSQL-backed worker-routing test creates one synthetic intent, claims i
 
 ```bash
 ARTEX_RUN_CODEX_ACP=1 go test ./server -run TestCodexACPOptInWorkerIntentEndToEnd -v
+```
+
+Manager restart reconciliation:
+
+```bash
+ARTEX_RUN_CODEX_ACP=1 go test ./server -run TestCodexACPRestartReconcilesPersistedSession -v
 ```
 
 The adapter owns ACP framing, Codex App Server translation, authentication, and session lifecycle. ARTEX records the returned session ID in the result activity metadata and uses ACP `session/resume` on the next dispatch. ARTEX receives the structured ACP response and persists one terminal `worker=codex-acp`, `kind=result` activity through the existing activity funnel. No API key or separately billed provider is used by this path.

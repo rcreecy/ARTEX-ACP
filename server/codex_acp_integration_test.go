@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -191,4 +192,75 @@ func TestCodexACPOptInWorkerIntentEndToEnd(t *testing.T) {
 		}
 	}
 	t.Fatal("ACP worker result activity was not persisted")
+}
+
+func TestCodexACPRestartReconcilesPersistedSession(t *testing.T) {
+	if os.Getenv("ARTEX_RUN_CODEX_ACP") != "1" || os.Getenv("ARTEX_PG_DSN") == "" {
+		t.Skip("set ARTEX_RUN_CODEX_ACP=1 and ARTEX_PG_DSN for the local authenticated ARTEX integration")
+	}
+	dataDir := t.TempDir()
+	m1, err := NewManager(dataDir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	task1, err := m1.CreateTask("local ACP restart reconciliation", "preserve session across manager restart", nil, 0, 0)
+	if err != nil {
+		m1.Close()
+		t.Fatal(err)
+	}
+	taskID := task1.ID
+	workdir := filepath.Join(dataDir, "tasks", taskID)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	if _, err := NewEngine(m1).ExecuteCodexACP(ctx, task1, "Remember ARTEX MANAGER RESTART MARKER. Reply exactly: PRE-RESTART OK.", workdir); err != nil {
+		m1.Close()
+		t.Fatal(err)
+	}
+	if err := m1.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	m2, err := NewManager(dataDir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m2.Close()
+	m2.LoadExisting()
+	task2, ok := m2.Task(taskID)
+	if !ok {
+		t.Fatalf("persisted task %s was not reloaded after manager restart", taskID)
+	}
+	t.Cleanup(func() { m2.pg.DeleteTask(mustTaskID(t, taskID)) })
+	if _, err := NewEngine(m2).ExecuteCodexACP(ctx, task2, "Reply exactly: POST-RESTART OK and include the remembered marker.", workdir); err != nil {
+		t.Fatal(err)
+	}
+	items, _, err := task2.Store.ActivityList(nil, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sessionIDs []string
+	var postRestart string
+	for _, item := range items {
+		if item.Worker != "codex-acp" || item.Kind != "result" {
+			continue
+		}
+		var meta struct {
+			SessionID string `json:"codex_session_id"`
+		}
+		if err := json.Unmarshal(item.Metadata, &meta); err != nil {
+			t.Fatal(err)
+		}
+		sessionIDs = append(sessionIDs, meta.SessionID)
+		if detail, detailErr := task2.Store.ActivityDetail(item.ID); detailErr != nil {
+			t.Fatal(detailErr)
+		} else if strings.Contains(detail, "POST-RESTART OK") {
+			postRestart = detail
+		}
+	}
+	if len(sessionIDs) != 2 || sessionIDs[0] == "" || sessionIDs[0] != sessionIDs[1] {
+		t.Fatalf("manager restart did not preserve ACP session: %#v", sessionIDs)
+	}
+	if !strings.Contains(postRestart, "ARTEX MANAGER RESTART MARKER") {
+		t.Fatalf("post-restart execution did not preserve context: %q", postRestart)
+	}
 }

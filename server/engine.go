@@ -1174,7 +1174,7 @@ func (e *Engine) executeCodexACPIntent(ctx context.Context, t *Task, intent *db.
 		prompt += "\nOperator message:\n" + message
 	}
 	workingDir := filepath.Join(e.m.dir, "tasks", t.ID)
-	if _, err := os.Stat(workingDir); err != nil {
+	if err := os.MkdirAll(workingDir, 0o700); err != nil {
 		return harness.ReasonModelError, agent.WriteCounts{}, fmt.Errorf("Codex ACP worker working directory: %w", err)
 	}
 	if _, err := e.ExecuteCodexACP(ctx, t, prompt, workingDir); err != nil {

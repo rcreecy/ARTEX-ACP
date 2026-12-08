@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"strings"
 	"testing"
@@ -46,4 +47,60 @@ func TestCodexACPSyntheticTaskPersistsResult(t *testing.T) {
 		}
 	}
 	t.Fatalf("persisted ACP result not found in %d activity records", len(items))
+}
+
+func TestCodexACPSequentialDispatchResumesPersistedSession(t *testing.T) {
+	if os.Getenv("ARTEX_RUN_CODEX_ACP") != "1" || os.Getenv("ARTEX_PG_DSN") == "" {
+		t.Skip("set ARTEX_RUN_CODEX_ACP=1 and ARTEX_PG_DSN for the local authenticated ARTEX integration")
+	}
+	m, err := NewManager(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	task, err := m.CreateTask("local ACP sequential dispatch", "preserve a local session marker", nil, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { m.pg.DeleteTask(mustTaskID(t, task.ID)) })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	workdir := t.TempDir()
+	if _, err := NewEngine(m).ExecuteCodexACP(ctx, task, "Remember ARTEX SEQUENTIAL MARKER. Reply exactly: FIRST ACP DISPATCH.", workdir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewEngine(m).ExecuteCodexACP(ctx, task, "Reply exactly: SECOND ACP DISPATCH and include the remembered marker.", workdir); err != nil {
+		t.Fatal(err)
+	}
+
+	items, _, err := task.Store.ActivityList(nil, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sessionIDs []string
+	var secondDetail string
+	for _, item := range items {
+		if item.Worker != "codex-acp" || item.Kind != "result" {
+			continue
+		}
+		var meta struct {
+			SessionID string `json:"codex_session_id"`
+		}
+		if err := json.Unmarshal(item.Metadata, &meta); err != nil {
+			t.Fatal(err)
+		}
+		sessionIDs = append(sessionIDs, meta.SessionID)
+		if detail, detailErr := task.Store.ActivityDetail(item.ID); detailErr != nil {
+			t.Fatal(detailErr)
+		} else if strings.Contains(detail, "SECOND ACP DISPATCH") {
+			secondDetail = detail
+		}
+	}
+	if len(sessionIDs) != 2 || sessionIDs[0] == "" || sessionIDs[0] != sessionIDs[1] {
+		t.Fatalf("expected two results sharing one ACP session, got %#v", sessionIDs)
+	}
+	if !strings.Contains(secondDetail, "ARTEX SEQUENTIAL MARKER") {
+		t.Fatalf("second dispatch did not preserve session context: %q", secondDetail)
+	}
 }

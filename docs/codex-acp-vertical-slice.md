@@ -12,6 +12,7 @@
 | Cancellation | Context cancellation terminated the adapter-backed execution within the bounded test timeout | complete |
 | Stale-session recovery | Rejected persisted session falls back to a fresh ACP session before prompt dispatch | complete |
 | Provenance metadata | Result activity records backend, ARTEX task ID, ACP session ID, and ACP stop reason | complete |
+| ARTEX sequential dispatch | Two persisted task executions share one ACP session and the second recalls prior context | test added; deployment run pending |
 | Norma compatibility | Existing `agent` and `db` tests pass; planner/worker/provider code is unchanged | complete |
 
 ## Operation
@@ -36,6 +37,12 @@ ARTEX_RUN_CODEX_ACP=1 ARTEX_PG_DSN='postgres://...' go test ./server -run TestCo
 ```
 
 The first command includes a fresh-process session-resume test.
+
+The ARTEX-level sequential/session test is:
+
+```bash
+ARTEX_RUN_CODEX_ACP=1 go test ./server -run TestCodexACPSequentialDispatchResumesPersistedSession -v
+```
 
 The current deployment keeps its database DSN inside the service/container environment, so the second command must be run from that deployment context or with its existing DSN supplied by the operator. The test skips rather than guessing credentials.
 

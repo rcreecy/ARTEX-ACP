@@ -297,6 +297,93 @@ func TestCodexACPPlannerLoopDispatchesACPWorker(t *testing.T) {
 	}
 }
 
+func TestCodexACPPlannerRestartResumesPersistedSession(t *testing.T) {
+	if os.Getenv("ARTEX_RUN_CODEX_ACP") != "1" || os.Getenv("ARTEX_PG_DSN") == "" || os.Getenv("ARTEX_CODEX_ACP_MCP_COMMAND") == "" {
+		t.Skip("set ARTEX_RUN_CODEX_ACP=1, ARTEX_PG_DSN, and ARTEX_CODEX_ACP_MCP_COMMAND for the local ACP planner restart integration")
+	}
+	t.Setenv("ARTEX_CODEX_ACP_MCP", "1")
+	dataDir := t.TempDir()
+	m1, err := NewManager(dataDir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	task1, err := m1.CreateTask("local ACP planner restart", "preserve planner session across manager restart", nil, 0, 0)
+	if err != nil {
+		m1.Close()
+		t.Fatal(err)
+	}
+	taskID := task1.ID
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	if _, _, err := NewEngine(m1).ExecuteCodexACPPlanner(ctx, task1, task1.Goal, nil); err != nil {
+		m1.Close()
+		t.Fatal(err)
+	}
+	if err := m1.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	m2, err := NewManager(dataDir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m2.Close()
+	m2.LoadExisting()
+	task2, ok := m2.Task(taskID)
+	if !ok {
+		t.Fatalf("persisted planner task %s was not reloaded", taskID)
+	}
+	t.Cleanup(func() { m2.pg.DeleteTask(mustTaskID(t, taskID)) })
+	if _, _, err := NewEngine(m2).ExecuteCodexACPPlanner(ctx, task2, task2.Goal, nil); err != nil {
+		t.Fatal(err)
+	}
+	items, _, err := task2.Store.ActivityList(nil, 0, 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sessionIDs []string
+	for _, item := range items {
+		if item.Worker != "planner" || item.Kind != "result" {
+			continue
+		}
+		var meta struct {
+			SessionID string `json:"codex_session_id"`
+		}
+		if err := json.Unmarshal(item.Metadata, &meta); err != nil {
+			t.Fatal(err)
+		}
+		sessionIDs = append(sessionIDs, meta.SessionID)
+	}
+	if len(sessionIDs) != 2 || sessionIDs[0] == "" || sessionIDs[0] != sessionIDs[1] {
+		t.Fatalf("ACP planner restart did not preserve session: %#v", sessionIDs)
+	}
+}
+
+func TestCodexACPPlannerCancellationPreservesTask(t *testing.T) {
+	if os.Getenv("ARTEX_RUN_CODEX_ACP") != "1" || os.Getenv("ARTEX_PG_DSN") == "" || os.Getenv("ARTEX_CODEX_ACP_MCP_COMMAND") == "" {
+		t.Skip("set ARTEX_RUN_CODEX_ACP=1, ARTEX_PG_DSN, and ARTEX_CODEX_ACP_MCP_COMMAND for the local ACP planner cancellation integration")
+	}
+	t.Setenv("ARTEX_CODEX_ACP_MCP", "1")
+	m, err := NewManager(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	task, err := m.CreateTask("local ACP planner cancellation", "preserve a runnable local planning task", nil, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { m.pg.DeleteTask(mustTaskID(t, task.ID)) })
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, _, err := NewEngine(m).ExecuteCodexACPPlanner(ctx, task, task.Goal, nil); err == nil {
+		t.Fatal("canceled ACP planner unexpectedly completed")
+	}
+	if task.Status == "done" || task.Status == "failed" {
+		t.Fatalf("canceled ACP planner changed task lifecycle to terminal state: %q", task.Status)
+	}
+}
+
 func itemsForACPDiagnostics(t *testing.T, task *Task) []string {
 	t.Helper()
 	items, _, err := task.Store.ActivityList(nil, 0, 100)

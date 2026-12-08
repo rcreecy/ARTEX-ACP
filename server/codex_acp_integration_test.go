@@ -267,7 +267,7 @@ func TestCodexACPPlannerLoopDispatchesACPWorker(t *testing.T) {
 	t.Cleanup(func() { m.pg.DeleteTask(mustTaskID(t, task.ID)) })
 
 	e := NewEngine(m)
-	e.SetAgentResolver(func(*Task) (*agent.Planner, *agent.Worker) {
+	e.SetAuthoritativeAgentResolver(func(*Task) (*agent.Planner, *agent.Worker) {
 		// The ACP route must not require a separately billed Norma provider.
 		return nil, agent.NewWorker(nil, "", t.TempDir(), nil, 0, 0)
 	})

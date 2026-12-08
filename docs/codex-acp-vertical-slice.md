@@ -14,6 +14,7 @@
 | Provenance metadata | Result activity records backend, ARTEX task ID, ACP session ID, and ACP stop reason | complete |
 | ARTEX sequential dispatch | Two persisted task executions share one ACP session and the second recalls prior context | test added; deployment run pending |
 | Controlled synthetic tools | Terminal capability is advertised only with an explicit command allowlist; `printf` execution passed and `sh` was rejected | complete |
+| Evidence activity translation | ACP tool-call and tool-update notifications are persisted as ARTEX `tool_use`/`tool_result` activities with task/session provenance | complete |
 | Norma compatibility | Existing `agent` and `db` tests pass; planner/worker/provider code is unchanged | complete |
 
 ## Operation

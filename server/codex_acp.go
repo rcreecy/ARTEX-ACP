@@ -53,12 +53,22 @@ func (e *Engine) ExecuteCodexACP(ctx context.Context, t *Task, prompt, workingDi
 	if text == "" {
 		text = "(Codex ACP completed without text output)"
 	}
-	metadata, _ := json.Marshal(map[string]string{
-		"execution_backend": "codex-acp",
-		"task_id":           t.ID,
-		"codex_session_id":  result.SessionID,
-		"stop_reason":       result.StopReason,
-	})
-	activity := e.emitActivity(t, db.Activity{Worker: "codex-acp", Kind: "result", Summary: text, Detail: text, Metadata: metadata})
+	metadata := func(kind string) []byte {
+		encoded, _ := json.Marshal(map[string]string{
+			"execution_backend": "codex-acp",
+			"task_id":           t.ID,
+			"codex_session_id":  result.SessionID,
+			"stop_reason":       result.StopReason,
+			"evidence_kind":     kind,
+		})
+		return encoded
+	}
+	for _, detail := range result.ToolUses {
+		e.emitActivity(t, db.Activity{Worker: "codex-acp", Kind: "tool_use", Summary: "ACP tool call", Detail: detail, Metadata: metadata("tool_use")})
+	}
+	for _, detail := range result.ToolResults {
+		e.emitActivity(t, db.Activity{Worker: "codex-acp", Kind: "tool_result", Summary: "ACP tool update", Detail: detail, Metadata: metadata("tool_result")})
+	}
+	activity := e.emitActivity(t, db.Activity{Worker: "codex-acp", Kind: "result", Summary: text, Detail: text, Metadata: metadata("result")})
 	return activity, nil
 }

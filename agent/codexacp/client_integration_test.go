@@ -117,6 +117,9 @@ func TestSubscriptionBackedCodexACPAllowsOnlySyntheticCommand(t *testing.T) {
 	if !strings.Contains(result.Text, "ARTEX SYNTHETIC TOOL OK") {
 		t.Fatalf("synthetic terminal output was not returned: %q", result.Text)
 	}
+	if len(result.ToolUses) == 0 || len(result.ToolResults) == 0 {
+		t.Fatalf("ACP tool evidence was not captured: uses=%d results=%d", len(result.ToolUses), len(result.ToolResults))
+	}
 }
 
 func TestSyntheticToolPolicyRejectsUnapprovedCommand(t *testing.T) {

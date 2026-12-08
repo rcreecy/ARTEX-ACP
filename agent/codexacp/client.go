@@ -7,6 +7,7 @@ package codexacp
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -20,10 +21,12 @@ import (
 )
 
 type Result struct {
-	SessionID  string
-	Text       string
-	StopReason string
-	Usage      *acp.Usage
+	SessionID   string
+	Text        string
+	StopReason  string
+	Usage       *acp.Usage
+	ToolUses    []string
+	ToolResults []string
 }
 
 type Client struct {
@@ -106,12 +109,24 @@ func (c Client) Execute(ctx context.Context, prompt string) (Result, error) {
 
 	var text string
 	var usage *acp.Usage
+	var toolUses []string
+	var toolResults []string
 	for update := range client.updates {
 		if update.Update.AgentMessageChunk != nil && update.Update.AgentMessageChunk.Content.Text != nil {
 			text += update.Update.AgentMessageChunk.Content.Text.Text
 		}
+		if update.Update.ToolCall != nil {
+			if encoded, marshalErr := json.Marshal(update.Update.ToolCall); marshalErr == nil {
+				toolUses = append(toolUses, string(encoded))
+			}
+		}
+		if update.Update.ToolCallUpdate != nil {
+			if encoded, marshalErr := json.Marshal(update.Update.ToolCallUpdate); marshalErr == nil {
+				toolResults = append(toolResults, string(encoded))
+			}
+		}
 	}
-	return Result{SessionID: string(sessionID), Text: text, StopReason: string(promptResult.StopReason), Usage: usage}, nil
+	return Result{SessionID: string(sessionID), Text: text, StopReason: string(promptResult.StopReason), Usage: usage, ToolUses: toolUses, ToolResults: toolResults}, nil
 }
 
 type client struct {

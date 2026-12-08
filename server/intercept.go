@@ -7,10 +7,13 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 
+	"github.com/Autumn-27/artex/agent/codexacp"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/guard"
 	"github.com/Autumn-27/artex/intercept"
@@ -34,17 +37,27 @@ func (s *Server) chatGuard() *guard.Guard {
 // runs a one-shot JSON classification with an explanation for every verdict.
 func (s *Server) wireInterceptReviewer() {
 	s.m.interceptor.SetReviewer(func(ctx context.Context, profileID int64, prompt string, input intercept.ReviewInput) (intercept.Decision, error) {
-		if profileID == 0 {
-			if p, err := s.m.pg.ActiveProfile(); err == nil && p != nil {
-				profileID = p.ID
+		var prov llm.Provider
+		if codexACPAllEnabled() {
+			workDir := filepath.Join(s.m.dir, "acp-intercept")
+			if err := os.MkdirAll(workDir, 0o700); err != nil {
+				return intercept.Decision{}, err
 			}
-		}
-		if profileID == 0 {
-			return intercept.Decision{}, fmt.Errorf("未配置可用的裁判模型")
-		}
-		prov, _, ok := s.providerForProfile(profileID)
-		if !ok {
-			return intercept.Decision{ProfileID: profileID}, fmt.Errorf("裁判模型 profile %d 不可用", profileID)
+			prov = &codexacp.Provider{Command: codexACPCommand(false), WorkingDir: workDir}
+		} else {
+			if profileID == 0 {
+				if p, err := s.m.pg.ActiveProfile(); err == nil && p != nil {
+					profileID = p.ID
+				}
+			}
+			if profileID == 0 {
+				return intercept.Decision{}, fmt.Errorf("未配置可用的裁判模型")
+			}
+			var ok bool
+			prov, _, ok = s.providerForProfile(profileID)
+			if !ok {
+				return intercept.Decision{ProfileID: profileID}, fmt.Errorf("裁判模型 profile %d 不可用", profileID)
+			}
 		}
 		// Tag this call's usage as the "judge" lane so the config page can report
 		// how much the fallback approval has spent, separate from model profiles.

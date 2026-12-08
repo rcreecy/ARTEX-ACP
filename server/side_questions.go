@@ -196,12 +196,8 @@ func (s *Server) sideProviderFor(model sidequestion.Model, parent sidequestion.P
 		key := parent.Key()
 		workDir := filepath.Join(s.m.dir, "side", key)
 		_ = os.MkdirAll(workDir, 0o700)
-		command := strings.Fields(os.Getenv("ARTEX_CODEX_ACP_COMMAND"))
-		if len(command) == 0 {
-			command = []string{"codex-acp", "--sandbox=read-only", "--mcp-approval-policy=allow"}
-		}
 		return &codexacp.Provider{
-			Command:       command,
+			Command:       codexACPCommand(false),
 			WorkingDir:    workDir,
 			SessionFile:   filepath.Join(s.m.dir, "acp-sessions", "side-"+key+".json"),
 			TaskID:        strconv.FormatInt(parent.TaskID, 10),

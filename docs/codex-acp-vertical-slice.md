@@ -47,11 +47,13 @@ The existing Norma planner is unchanged when the variable is absent.
 
 To route every task-runtime inference consumer through the ACP provider seam,
 set `ARTEX_CODEX_ACP_ALL=1`. This covers goal decomposition, planner/worker
-runtime providers, main-agent task chat, and compaction calls. The ACP worker and
-planner loop switches are implied by this mode; the normal provider path remains
-available by unsetting the variable. Side-question exchanges and unrelated
-process-global provider diagnostics are also routed through ACP in this mode;
-side-question sessions use a separate persisted ACP session per parent context.
+runtime providers, main-agent task chat, compaction calls, and the intercept
+fallback judge. The ACP worker and planner loop switches are implied by this
+mode; the normal provider path remains available by unsetting the variable.
+Side-question exchanges and process-global conversations are also routed through
+ACP in this mode; side-question sessions use a separate persisted ACP session per
+parent context, and global conversations use one per conversation. Explicit LLM
+configuration validation/test endpoints remain legacy diagnostics by design.
 
 The PostgreSQL-backed worker-routing test creates one synthetic intent, claims it through the normal frontier, and verifies `done` plus a persisted ACP result:
 
@@ -79,6 +81,13 @@ ARTEX_RUN_CODEX_ACP=1 ARTEX_CODEX_ACP_ALL=1 \
   go test ./server -run TestCodexACPAllRoutesGoalDecompositionThroughSubscription -v
 ```
 
+All-consumer global conversation gate:
+
+```bash
+ARTEX_RUN_CODEX_ACP=1 ARTEX_CODEX_ACP_ALL=1 \
+  go test ./server -run TestCodexACPAllRoutesGlobalConversationThroughSubscription -v
+```
+
 The adapter owns ACP framing, Codex App Server translation, authentication, and session lifecycle. ARTEX records the returned session ID in the result activity metadata and uses ACP `session/resume` on the next dispatch. ARTEX receives the structured ACP response and persists one terminal `worker=codex-acp`, `kind=result` activity through the existing activity funnel. No API key or separately billed provider is used by this path.
 
 ## Verification
@@ -102,7 +111,11 @@ The current deployment keeps its database DSN inside the service/container envir
 
 ## Rollback
 
-Because the change is isolated and opt-in, rollback is either removing the two new Go files and the integration tests, or reverting the isolated commit. The existing Norma execution path requires no configuration change and remains the default.
+Because the change is isolated and opt-in, operational rollback is to unset
+`ARTEX_CODEX_ACP_ALL` (and the narrower ACP routing flags). The existing Norma
+execution path then resumes without a configuration migration. Code rollback is
+the isolated branch commit revert; the live `/home/ryanc/research/artex`
+deployment is not modified by this work.
 
 ## Planner-tool bridge and remaining gaps
 
@@ -120,10 +133,12 @@ identity, working directory, and configured `ARTEX_PG_DSN`.
 
 The planner route is now available behind the explicit opt-in flag, but it is not
 the deployment default. Norma v0.4.3's `agentcore` planner loop remains the
-default and preserves its existing lifecycle and provider contracts. Goal
-decomposition, the main interactive agent, compaction/summary inference, and any
-other mandatory inference consumer still use their existing provider paths; they
-have not been silently redirected to ACP. Those consumers remain the feature gap
-for a full subscription-only mission.
+default and preserves its existing lifecycle and provider contracts. With
+`ARTEX_CODEX_ACP_ALL=1`, goal decomposition, planner/worker task runtimes,
+main-agent task chat, compaction calls, side questions, and process-global
+conversation chat all resolve through the subscription-backed ACP provider.
+Global conversations use one persisted ACP session per conversation and retain
+the existing conversation transcript/activity persistence path. Unset the flag
+to restore every existing Norma provider route.
 
 Session IDs now persist in activity metadata, cancellation/restart behavior is covered at the adapter boundary, and the DB-backed ARTEX manager-restart test has passed.

@@ -11,6 +11,7 @@ import (
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/agent/codexacp"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/norma/transcript"
 	acp "github.com/coder/acp-go-sdk"
 )
 
@@ -20,6 +21,25 @@ import (
 // used by every existing ARTEX execution path.
 func (e *Engine) ExecuteCodexACP(ctx context.Context, t *Task, prompt, workingDir string) (db.Activity, error) {
 	return e.executeCodexACPFor(ctx, t, prompt, workingDir, "codex-acp")
+}
+
+// codexACPCommand returns the configured maintained adapter command. The
+// default adapter is headless, so MCP-backed routes use the non-interactive
+// approval policy; authorization remains enforced by the ARTEX MCP handlers.
+func codexACPCommand(mcp bool) []string {
+	command := strings.Fields(os.Getenv("ARTEX_CODEX_ACP_COMMAND"))
+	if len(command) > 0 {
+		return command
+	}
+	sandbox := os.Getenv("ARTEX_CODEX_ACP_SANDBOX")
+	if sandbox == "" {
+		sandbox = "read-only"
+	}
+	command = []string{"codex-acp", "--sandbox=" + sandbox}
+	if mcp || codexACPAllEnabled() {
+		command = append(command, "--mcp-approval-policy=allow")
+	}
+	return command
 }
 
 // ExecuteCodexACPPlanner is the opt-in planner gate. The existing ARTEX
@@ -50,16 +70,8 @@ func (e *Engine) executeCodexACPFor(ctx context.Context, t *Task, prompt, workin
 	if err := os.MkdirAll(workingDir, 0o700); err != nil {
 		return db.Activity{}, fmt.Errorf("codex ACP working directory: %w", err)
 	}
-	command := strings.Fields(os.Getenv("ARTEX_CODEX_ACP_COMMAND"))
-	if len(command) == 0 {
-		command = []string{"codex-acp", "--sandbox=read-only"}
-		if os.Getenv("ARTEX_CODEX_ACP_MCP") == "1" || codexACPAllEnabled() {
-			// Headless ACP runs cannot answer the adapter's interactive `ask`
-			// prompt. ARTEX still owns authorization: the MCP server only exposes
-			// the task-scoped ToolSet and its handlers enforce ARTEX policy.
-			command = append(command, "--mcp-approval-policy=allow")
-		}
-	}
+	useMCP := os.Getenv("ARTEX_CODEX_ACP_MCP") == "1" || codexACPAllEnabled()
+	command := codexACPCommand(useMCP)
 	var allowCommands []string
 	for _, name := range strings.Split(os.Getenv("ARTEX_CODEX_ACP_ALLOW_COMMANDS"), ",") {
 		if name = strings.TrimSpace(name); name != "" {
@@ -82,7 +94,7 @@ func (e *Engine) executeCodexACPFor(ctx context.Context, t *Task, prompt, workin
 		}
 	}
 	var mcpServers []acp.McpServer
-	if os.Getenv("ARTEX_CODEX_ACP_MCP") == "1" || codexACPAllEnabled() {
+	if useMCP {
 		mcpCommand := strings.Fields(os.Getenv("ARTEX_CODEX_ACP_MCP_COMMAND"))
 		if len(mcpCommand) == 0 {
 			mcpCommand = []string{"artex-acp-mcp"}
@@ -132,4 +144,34 @@ func (e *Engine) executeCodexACPFor(ctx context.Context, t *Task, prompt, workin
 	}
 	activity := e.emitActivity(t, db.Activity{Worker: workerName, Kind: "result", Summary: text, Detail: text, Metadata: metadata("result")})
 	return activity, nil
+}
+
+// codexACPChatAgent is the process-global conversation route for
+// ARTEX_CODEX_ACP_ALL. Each conversation gets its own ACP session file and
+// working directory; this preserves multi-turn continuity without sharing one
+// Codex session across unrelated chat threads. The existing ChatAgent remains
+// the default when the all-consumer switch is absent.
+func (s *Server) codexACPChatAgent(c *db.Conversation) *agent.ChatAgent {
+	if !codexACPAllEnabled() || c == nil {
+		return nil
+	}
+	key := fmt.Sprintf("conversation-%d", c.ID)
+	workDir := filepath.Join(s.m.dir, "acp-conversations", key)
+	if err := os.MkdirAll(workDir, 0o700); err != nil {
+		return nil
+	}
+	provider := &codexacp.Provider{
+		Command:     codexACPCommand(false),
+		WorkingDir:  workDir,
+		SessionFile: filepath.Join(s.m.dir, "acp-sessions", key+".json"),
+	}
+	chat := agent.NewChatAgent(provider, "codex-acp", s.m.dir,
+		transcript.NewStore(filepath.Join(s.m.dir, "transcripts")), agent.Config{}.CompactionWindow())
+	chat.SetProxy(s.m.ProxyAddr(), s.m.ProxyCACert())
+	chat.SetWebSearch(s.m.WebSearchOpts())
+	chat.SetGuard(s.chatGuard())
+	chat.SetNonStreaming(func() bool { return false })
+	chat.SetMaxTokens(func() int { return 0 })
+	chat.SetNoaEnabled(s.m.NoaCompactionEnabled)
+	return chat
 }

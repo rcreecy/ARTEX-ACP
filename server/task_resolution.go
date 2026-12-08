@@ -48,6 +48,15 @@ func (s *Server) resolveTaskRoleLLM(t *Task, agentKey string) (taskLLMResolution
 	if s == nil || s.m == nil || s.m.pg == nil {
 		return taskLLMResolution{}, fmt.Errorf("database unavailable")
 	}
+	if codexACPAllEnabled() {
+		return taskLLMResolution{
+			Name:      "Codex ACP subscription",
+			Format:    "acp",
+			Model:     "codex",
+			Source:    "codex_acp",
+			Available: true,
+		}, nil
+	}
 	a, err := s.m.pg.GetAgentByKey(agentKey)
 	if err != nil {
 		return taskLLMResolution{}, fmt.Errorf("load agent %q: %w", agentKey, err)

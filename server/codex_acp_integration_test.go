@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -462,6 +463,50 @@ func TestCodexACPAllRoutesMainAgentConsumerThroughSubscription(t *testing.T) {
 	}
 	if len(hints) == 0 {
 		t.Fatal("ACP all-consumer provider did not persist the main-agent hint")
+	}
+}
+
+func TestCodexACPAllRoutesGlobalConversationThroughSubscription(t *testing.T) {
+	if os.Getenv("ARTEX_RUN_CODEX_ACP") != "1" || os.Getenv("ARTEX_PG_DSN") == "" {
+		t.Skip("set ARTEX_RUN_CODEX_ACP=1 and ARTEX_PG_DSN for the global conversation ACP integration")
+	}
+	t.Setenv("ARTEX_CODEX_ACP_ALL", "1")
+	m, err := NewManager(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	conversation, err := m.pg.CreateConversation("mainagent", "local ACP global conversation", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = m.pg.DeleteConversation(conversation.ID) })
+
+	// Avoid New here: it restores and starts unrelated persisted tasks from the
+	// shared PostgreSQL deployment. This gate exercises only conversation routing.
+	s := &Server{m: m, engine: NewEngine(m), ctx: context.Background()}
+	chat := s.resolveChatAgent(conversation)
+	if chat == nil {
+		t.Fatal("ACP all-consumer mode did not resolve a global conversation agent")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	var activities []db.Activity
+	text, err := chat.Chat(ctx, conversation.AgentKey, fmt.Sprintf("conv-%d", conversation.ID),
+		"Reply with exactly: ARTEX GLOBAL ACP CHAT. Do not call tools or modify files.", 3, 2*time.Minute, false,
+		func(activity db.Activity) {
+			activities = append(activities, activity)
+			_, _ = m.pg.AppendConvActivity(conversation.ID, activity)
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text, "ARTEX GLOBAL ACP CHAT") {
+		t.Fatalf("global conversation did not return ACP text: %q; activities=%#v", text, activities)
+	}
+	sessionFile := filepath.Join(m.dir, "acp-sessions", fmt.Sprintf("conversation-%d.json", conversation.ID))
+	if data, readErr := os.ReadFile(sessionFile); readErr != nil || !strings.Contains(string(data), "session_id") {
+		t.Fatalf("global conversation did not persist ACP session %s: %v", sessionFile, readErr)
 	}
 }
 

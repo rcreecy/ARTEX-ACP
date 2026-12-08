@@ -197,14 +197,7 @@ func (r *taskLLMRuntime) acpProvider(t *Task) llm.Provider {
 	if t == nil {
 		return nil
 	}
-	command := strings.Fields(os.Getenv("ARTEX_CODEX_ACP_COMMAND"))
-	if len(command) == 0 {
-		sandbox := os.Getenv("ARTEX_CODEX_ACP_SANDBOX")
-		if sandbox == "" {
-			sandbox = "read-only"
-		}
-		command = []string{"codex-acp", "--sandbox=" + sandbox, "--mcp-approval-policy=allow"}
-	}
+	command := codexACPCommand(true)
 	mcpCommand := strings.Fields(os.Getenv("ARTEX_CODEX_ACP_MCP_COMMAND"))
 	if len(mcpCommand) == 0 {
 		mcpCommand = []string{"artex-acp-mcp"}

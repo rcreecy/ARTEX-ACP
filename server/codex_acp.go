@@ -53,7 +53,7 @@ func (e *Engine) executeCodexACPFor(ctx context.Context, t *Task, prompt, workin
 	command := strings.Fields(os.Getenv("ARTEX_CODEX_ACP_COMMAND"))
 	if len(command) == 0 {
 		command = []string{"codex-acp", "--sandbox=read-only"}
-		if os.Getenv("ARTEX_CODEX_ACP_MCP") == "1" {
+		if os.Getenv("ARTEX_CODEX_ACP_MCP") == "1" || codexACPAllEnabled() {
 			// Headless ACP runs cannot answer the adapter's interactive `ask`
 			// prompt. ARTEX still owns authorization: the MCP server only exposes
 			// the task-scoped ToolSet and its handlers enforce ARTEX policy.
@@ -82,7 +82,7 @@ func (e *Engine) executeCodexACPFor(ctx context.Context, t *Task, prompt, workin
 		}
 	}
 	var mcpServers []acp.McpServer
-	if os.Getenv("ARTEX_CODEX_ACP_MCP") == "1" {
+	if os.Getenv("ARTEX_CODEX_ACP_MCP") == "1" || codexACPAllEnabled() {
 		mcpCommand := strings.Fields(os.Getenv("ARTEX_CODEX_ACP_MCP_COMMAND"))
 		if len(mcpCommand) == 0 {
 			mcpCommand = []string{"artex-acp-mcp"}

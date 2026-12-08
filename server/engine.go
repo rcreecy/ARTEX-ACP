@@ -838,7 +838,7 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 			}
 		}
 		planner, _ := e.snapshotFor(t)
-		acpPlanner := os.Getenv("ARTEX_CODEX_ACP_PLANNER") == "1"
+		acpPlanner := os.Getenv("ARTEX_CODEX_ACP_PLANNER") == "1" || codexACPAllEnabled()
 		if planner == nil && !acpPlanner {
 			return // idle until LLM configured
 		}
@@ -1188,7 +1188,9 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 	return true
 }
 
-func codexACPWorkerEnabled() bool { return os.Getenv("ARTEX_CODEX_ACP_WORKER") == "1" }
+func codexACPWorkerEnabled() bool {
+	return os.Getenv("ARTEX_CODEX_ACP_WORKER") == "1" || codexACPAllEnabled()
+}
 
 // executeCodexACPIntent is the opt-in alternative worker path. It deliberately
 // leaves planner/provider routing and ARTEX's Norma worker untouched. ACP gets

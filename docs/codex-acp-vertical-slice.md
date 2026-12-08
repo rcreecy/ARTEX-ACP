@@ -45,6 +45,13 @@ the default adapter command is used, ARTEX passes
 approval prompt; ARTEX remains the authorization boundary for the exposed tools.
 The existing Norma planner is unchanged when the variable is absent.
 
+To route every task-runtime inference consumer through the ACP provider seam,
+set `ARTEX_CODEX_ACP_ALL=1`. This covers goal decomposition, planner/worker
+runtime providers, main-agent task chat, and compaction calls. The ACP worker and
+planner loop switches are implied by this mode; the normal provider path remains
+available by unsetting the variable. Side-question exchanges and unrelated
+process-global provider diagnostics remain outside this task-runtime switch.
+
 The PostgreSQL-backed worker-routing test creates one synthetic intent, claims it through the normal frontier, and verifies `done` plus a persisted ACP result:
 
 ```bash
@@ -62,6 +69,13 @@ Planner loop, restart, and cancellation gates:
 ```bash
 ARTEX_RUN_CODEX_ACP=1 ARTEX_CODEX_ACP_PLANNER=1 ARTEX_CODEX_ACP_WORKER=1 \
   go test ./server -run 'TestCodexACPPlanner(LoopDispatchesACPWorker|RestartResumesPersistedSession|CancellationPreservesTask)$' -v
+```
+
+All-consumer goal-decomposition gate:
+
+```bash
+ARTEX_RUN_CODEX_ACP=1 ARTEX_CODEX_ACP_ALL=1 \
+  go test ./server -run TestCodexACPAllRoutesGoalDecompositionThroughSubscription -v
 ```
 
 The adapter owns ACP framing, Codex App Server translation, authentication, and session lifecycle. ARTEX records the returned session ID in the result activity metadata and uses ACP `session/resume` on the next dispatch. ARTEX receives the structured ACP response and persists one terminal `worker=codex-acp`, `kind=result` activity through the existing activity funnel. No API key or separately billed provider is used by this path.

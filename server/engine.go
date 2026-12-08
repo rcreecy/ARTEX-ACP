@@ -768,6 +768,7 @@ func (e *Engine) Run(ctx context.Context, t *Task) {
 		runTaskRoutine(rt, func(loopCtx context.Context) { e.workerLoop(loopCtx, t, name) })
 	}
 	e.startDeadlineCoordinator(ctx, t) // 任务级超时定时器(仅 timeout>0;去重)
+	ensureACPPlannerGoal(t)
 	// 仅在「完全没有活动意图(open+running)」时才 kick 首轮规划。带种子意图的任务:种子已
 	// 是 open,或已被上面刚起的 worker 抢先 claim 成 running——两种都算「有活干」,一律跳过
 	// 首轮 planner,worker 直接领种子意图开跑,跑完由 NotifyDone/心跳唤醒 planner。
@@ -775,6 +776,23 @@ func (e *Engine) Run(ctx context.Context, t *Task) {
 	// 重启自动恢复时也可能只剩 running 意图,同样应跳过。
 	if has, _ := t.Store.HasActiveIntent(); !has {
 		t.Notify() // kick the first planning round (acted on once LLM is ready)
+	}
+}
+
+// ensureACPPlannerGoal supplies the goal-node contract that the existing Norma
+// goal-decomposition phase normally establishes. The opt-in ACP planner can run
+// without a Norma provider, so seed the task's persisted goal exactly once when
+// no goal node exists; an existing met/abandoned goal is never reopened.
+func ensureACPPlannerGoal(t *Task) {
+	if os.Getenv("ARTEX_CODEX_ACP_PLANNER") != "1" || t == nil || t.Store == nil || strings.TrimSpace(t.Goal) == "" {
+		return
+	}
+	goals, err := t.Store.ListByKind(db.KindGoal, 100)
+	if err != nil || len(goals) > 0 {
+		return
+	}
+	if _, err := t.Store.AddGoal(map[string]any{"text": t.Goal}, "system"); err != nil {
+		log.Printf("[acp-planner] task %s seed goal failed: %v", t.ID, err)
 	}
 }
 

@@ -820,7 +820,8 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 			}
 		}
 		planner, _ := e.snapshotFor(t)
-		if planner == nil {
+		acpPlanner := os.Getenv("ARTEX_CODEX_ACP_PLANNER") == "1"
+		if planner == nil && !acpPlanner {
 			return // idle until LLM configured
 		}
 		if e.IsPaused(t.ID) {
@@ -879,7 +880,14 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 		triggers := t.drainTriggers()
 		taskIDInt, _ := strconv.ParseInt(t.ID, 10, 64)
 		e.BeginLLMCall(t.ID)
-		met, reason, err := planner.Plan(ectx, taskIDInt, e.m.assets, t.Store, t.Goal, triggers, emit)
+		var met bool
+		var reason string
+		var err error
+		if acpPlanner {
+			met, reason, err = e.ExecuteCodexACPPlanner(ectx, t, t.Goal, triggers)
+		} else {
+			met, reason, err = planner.Plan(ectx, taskIDInt, e.m.assets, t.Store, t.Goal, triggers, emit)
+		}
 		e.EndLLMCall(t.ID)
 		switch {
 		case err != nil && ectx.Err() == nil:

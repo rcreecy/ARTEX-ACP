@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
+	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/agent/codexacp"
 	"github.com/Autumn-27/artex/db"
 	acp "github.com/coder/acp-go-sdk"
@@ -17,6 +19,31 @@ import (
 // provider path. The terminal result is persisted by the same activity funnel
 // used by every existing ARTEX execution path.
 func (e *Engine) ExecuteCodexACP(ctx context.Context, t *Task, prompt, workingDir string) (db.Activity, error) {
+	return e.executeCodexACPFor(ctx, t, prompt, workingDir, "codex-acp")
+}
+
+// ExecuteCodexACPPlanner is the opt-in planner gate. The existing ARTEX
+// planner remains the default; this route gives Codex the same task-scoped
+// planner tools over MCP and derives terminal state from the persisted goal
+// store rather than trusting free-form model text.
+func (e *Engine) ExecuteCodexACPPlanner(ctx context.Context, t *Task, goal string, triggers []agent.TriggerEvent) (bool, string, error) {
+	triggerJSON, _ := json.Marshal(triggers)
+	prompt := fmt.Sprintf("You are the ARTEX planner for one planning round.\nGoal: %s\nTrigger events: %s\n\nCall the task-scoped ARTEX MCP tool graph_overview first. Then inspect the current state and either add one or more non-duplicate intents with add_intent, or prove goals with prove_goal only when the goal is truly achieved. Do not use terminal tools, do not target external systems, and do not merely describe what should be done: persist the planning decision through the ARTEX tools. After completing the tool calls, reply briefly.", goal, triggerJSON)
+	_, err := e.executeCodexACPFor(ctx, t, prompt, filepath.Join(e.m.dir, "tasks", t.ID), "planner")
+	if err != nil {
+		return false, "", err
+	}
+	open, err := t.Store.HasOpenGoal()
+	if err != nil {
+		return false, "", err
+	}
+	if !open {
+		return true, "all goals are persisted as complete", nil
+	}
+	return false, "ACP planner completed", nil
+}
+
+func (e *Engine) executeCodexACPFor(ctx context.Context, t *Task, prompt, workingDir, workerName string) (db.Activity, error) {
 	if t == nil || t.Store == nil {
 		return db.Activity{}, fmt.Errorf("codex ACP task is not attached to an exploration")
 	}
@@ -36,7 +63,7 @@ func (e *Engine) ExecuteCodexACP(ctx context.Context, t *Task, prompt, workingDi
 	var sessionID string
 	if activities, _, listErr := t.Store.ActivityList(nil, 0, 1000); listErr == nil {
 		for i := len(activities) - 1; i >= 0; i-- {
-			if activities[i].Worker != "codex-acp" || len(activities[i].Metadata) == 0 {
+			if activities[i].Worker != workerName || len(activities[i].Metadata) == 0 {
 				continue
 			}
 			var meta struct {
@@ -71,7 +98,7 @@ func (e *Engine) ExecuteCodexACP(ctx context.Context, t *Task, prompt, workingDi
 	}
 	result, err := (codexacp.Client{Command: command, WorkingDir: workingDir, SessionID: sessionID, AllowCommands: allowCommands, MCPServers: mcpServers}).Execute(ctx, prompt)
 	if err != nil {
-		activity := e.emitActivity(t, db.Activity{Worker: "codex-acp", Kind: "result", IsError: true, Summary: err.Error(), Detail: err.Error()})
+		activity := e.emitActivity(t, db.Activity{Worker: workerName, Kind: "result", IsError: true, Summary: err.Error(), Detail: err.Error()})
 		return activity, err
 	}
 	text := strings.TrimSpace(result.Text)
@@ -89,11 +116,11 @@ func (e *Engine) ExecuteCodexACP(ctx context.Context, t *Task, prompt, workingDi
 		return encoded
 	}
 	for _, detail := range result.ToolUses {
-		e.emitActivity(t, db.Activity{Worker: "codex-acp", Kind: "tool_use", Summary: "ACP tool call", Detail: detail, Metadata: metadata("tool_use")})
+		e.emitActivity(t, db.Activity{Worker: workerName, Kind: "tool_use", Summary: "ACP tool call", Detail: detail, Metadata: metadata("tool_use")})
 	}
 	for _, detail := range result.ToolResults {
-		e.emitActivity(t, db.Activity{Worker: "codex-acp", Kind: "tool_result", Summary: "ACP tool update", Detail: detail, Metadata: metadata("tool_result")})
+		e.emitActivity(t, db.Activity{Worker: workerName, Kind: "tool_result", Summary: "ACP tool update", Detail: detail, Metadata: metadata("tool_result")})
 	}
-	activity := e.emitActivity(t, db.Activity{Worker: "codex-acp", Kind: "result", Summary: text, Detail: text, Metadata: metadata("result")})
+	activity := e.emitActivity(t, db.Activity{Worker: workerName, Kind: "result", Summary: text, Detail: text, Metadata: metadata("result")})
 	return activity, nil
 }

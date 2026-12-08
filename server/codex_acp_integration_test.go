@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Autumn-27/artex/db"
 )
 
 func TestCodexACPSyntheticTaskPersistsResult(t *testing.T) {
@@ -198,6 +200,50 @@ func TestCodexACPMCPPlannerToolEvidencePersists(t *testing.T) {
 		diagnostics = append(diagnostics, item.Kind+": "+detail)
 	}
 	t.Fatalf("persisted ACP MCP tool evidence not found in %d activity records: %s", len(items), strings.Join(diagnostics, " | "))
+}
+
+func TestCodexACPOptInPlannerPersistsIntent(t *testing.T) {
+	if os.Getenv("ARTEX_RUN_CODEX_ACP") != "1" || os.Getenv("ARTEX_PG_DSN") == "" || os.Getenv("ARTEX_CODEX_ACP_MCP_COMMAND") == "" {
+		t.Skip("set ARTEX_RUN_CODEX_ACP=1, ARTEX_PG_DSN, and ARTEX_CODEX_ACP_MCP_COMMAND for the local ACP planner integration")
+	}
+	t.Setenv("ARTEX_CODEX_ACP_MCP", "1")
+	m, err := NewManager(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	task, err := m.CreateTask("local ACP planner gate", "create one safe local verification intent", nil, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { m.pg.DeleteTask(mustTaskID(t, task.ID)) })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	met, _, err := NewEngine(m).ExecuteCodexACPPlanner(ctx, task, task.Goal, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if met {
+		t.Fatal("planner incorrectly marked the synthetic goal complete")
+	}
+	intents, err := task.Store.ListByKind(db.KindIntent, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(intents) == 0 {
+		t.Fatal("ACP planner did not persist an intent through the ARTEX ToolSet")
+	}
+	items, _, err := task.Store.ActivityList(nil, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range items {
+		if item.Worker == "planner" && item.Kind == "tool_use" {
+			return
+		}
+	}
+	t.Fatal("ACP planner tool evidence was not persisted")
 }
 
 func TestCodexACPOptInWorkerIntentEndToEnd(t *testing.T) {

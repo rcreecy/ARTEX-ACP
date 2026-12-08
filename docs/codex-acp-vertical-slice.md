@@ -71,8 +71,24 @@ The current deployment keeps its database DSN inside the service/container envir
 
 Because the change is isolated and opt-in, rollback is either removing the two new Go files and the integration tests, or reverting the isolated commit. The existing Norma execution path requires no configuration change and remains the default.
 
-## Remaining gaps
+## Planner-tool bridge and remaining gaps
 
-Planner and remaining mandatory-consumer routing remain open. The planner currently depends on Norma `agentcore` for an ARTEX domain-tool session (`add_intent`, `prove_goal`, graph/asset queries, steering, and evidence recording). ACP provides session prompts, terminal operations, and session updates, but no compatible `llm.Provider` stream or ARTEX tool dispatcher. Norma v0.4.3's `mcp` package is client-only (`NewStdioClient` and in-process client adapters); it exposes no MCP server/stdio-serving API that ACP can consume. A direct text-only planner substitution would lose task/evidence contracts, so it is not enabled. A future narrow bridge must introduce a server-side MCP surface or equivalent supported tool transport and preserve planner result semantics before planner routing can be considered.
+The maintained ACP adapter can launch stdio MCP servers. ARTEX now supplies the
+narrow `cmd/artex-acp-mcp` executable, which exposes the existing
+`agent.ToolSet.PlannerTools()` handlers for one task-scoped exploration. It does
+not introduce a plugin registry or duplicate ARTEX tool behavior: schemas and
+calls are delegated directly to the existing ToolSet, and writes continue through
+the existing database stores.
+
+Enable it for an ACP execution with `ARTEX_CODEX_ACP_MCP=1` and point
+`ARTEX_CODEX_ACP_MCP_COMMAND` at the built executable (or leave it unset when
+`artex-acp-mcp` is on `PATH`). The MCP child receives only the task/exploration
+identity, working directory, and configured `ARTEX_PG_DSN`.
+
+The planner is still not switched to ACP automatically. Norma v0.4.3's
+`agentcore` planner loop remains the default and preserves its existing lifecycle
+and provider contracts. The bridge is the verified service boundary needed before
+controlled planner routing can be enabled; planner prompt/decision routing and
+full mandatory-consumer migration remain open.
 
 Session IDs now persist in activity metadata, cancellation/restart behavior is covered at the adapter boundary, and the DB-backed ARTEX manager-restart test has passed.

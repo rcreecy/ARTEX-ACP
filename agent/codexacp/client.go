@@ -35,6 +35,7 @@ type Client struct {
 	Stderr        io.Writer
 	SessionID     string
 	AllowCommands []string
+	MCPServers    []acp.McpServer
 }
 
 func (c Client) Execute(ctx context.Context, prompt string) (Result, error) {
@@ -84,18 +85,18 @@ func (c Client) Execute(ctx context.Context, prompt string) (Result, error) {
 	}
 	sessionID := acp.SessionId(c.SessionID)
 	if c.SessionID == "" {
-		session, err := conn.NewSession(ctx, acp.NewSessionRequest{Cwd: c.WorkingDir, McpServers: []acp.McpServer{}})
+		session, err := conn.NewSession(ctx, acp.NewSessionRequest{Cwd: c.WorkingDir, McpServers: c.MCPServers})
 		if err != nil {
 			return Result{}, fmt.Errorf("codex ACP new session: %w", err)
 		}
 		sessionID = session.SessionId
-	} else if _, err := conn.ResumeSession(ctx, acp.ResumeSessionRequest{SessionId: sessionID, Cwd: c.WorkingDir, McpServers: []acp.McpServer{}}); err != nil {
+	} else if _, err := conn.ResumeSession(ctx, acp.ResumeSessionRequest{SessionId: sessionID, Cwd: c.WorkingDir, McpServers: c.MCPServers}); err != nil {
 		// A persisted session can outlive the adapter/backend that created it.
 		// Resume is attempted first for continuity; if the agent rejects the
 		// session, create a fresh session before sending the prompt. This keeps a
 		// restart from permanently wedging an ARTEX task while never replaying the
 		// prompt after a successful resume.
-		session, newErr := conn.NewSession(ctx, acp.NewSessionRequest{Cwd: c.WorkingDir, McpServers: []acp.McpServer{}})
+		session, newErr := conn.NewSession(ctx, acp.NewSessionRequest{Cwd: c.WorkingDir, McpServers: c.MCPServers})
 		if newErr != nil {
 			return Result{}, fmt.Errorf("codex ACP resume session %s: %w (fresh session: %v)", c.SessionID, err, newErr)
 		}

@@ -9,6 +9,7 @@ import (
 
 	"github.com/Autumn-27/artex/agent/codexacp"
 	"github.com/Autumn-27/artex/db"
+	acp "github.com/coder/acp-go-sdk"
 )
 
 // ExecuteCodexACP is the initial alternative worker path. It is intentionally
@@ -47,7 +48,28 @@ func (e *Engine) ExecuteCodexACP(ctx context.Context, t *Task, prompt, workingDi
 			}
 		}
 	}
-	result, err := (codexacp.Client{Command: command, WorkingDir: workingDir, SessionID: sessionID, AllowCommands: allowCommands}).Execute(ctx, prompt)
+	var mcpServers []acp.McpServer
+	if os.Getenv("ARTEX_CODEX_ACP_MCP") == "1" {
+		mcpCommand := strings.Fields(os.Getenv("ARTEX_CODEX_ACP_MCP_COMMAND"))
+		if len(mcpCommand) == 0 {
+			mcpCommand = []string{"artex-acp-mcp"}
+		}
+		mcpEnv := []acp.EnvVariable{
+			{Name: "ARTEX_ACP_MCP_TASK_ID", Value: t.ID},
+			{Name: "ARTEX_ACP_MCP_EXPLORATION_ID", Value: fmt.Sprintf("%d", t.ExpID)},
+			{Name: "ARTEX_ACP_MCP_DATA_DIR", Value: workingDir},
+		}
+		if dsn := os.Getenv("ARTEX_PG_DSN"); dsn != "" {
+			mcpEnv = append(mcpEnv, acp.EnvVariable{Name: "ARTEX_PG_DSN", Value: dsn})
+		}
+		mcpServers = append(mcpServers, acp.McpServer{Stdio: &acp.McpServerStdio{
+			Name:    "artex-planner-tools",
+			Command: mcpCommand[0],
+			Args:    mcpCommand[1:],
+			Env:     mcpEnv,
+		}})
+	}
+	result, err := (codexacp.Client{Command: command, WorkingDir: workingDir, SessionID: sessionID, AllowCommands: allowCommands, MCPServers: mcpServers}).Execute(ctx, prompt)
 	if err != nil {
 		activity := e.emitActivity(t, db.Activity{Worker: "codex-acp", Kind: "result", IsError: true, Summary: err.Error(), Detail: err.Error()})
 		return activity, err

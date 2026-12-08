@@ -19,6 +19,9 @@ func (e *Engine) ExecuteCodexACP(ctx context.Context, t *Task, prompt, workingDi
 	if t == nil || t.Store == nil {
 		return db.Activity{}, fmt.Errorf("codex ACP task is not attached to an exploration")
 	}
+	if err := os.MkdirAll(workingDir, 0o700); err != nil {
+		return db.Activity{}, fmt.Errorf("codex ACP working directory: %w", err)
+	}
 	command := strings.Fields(os.Getenv("ARTEX_CODEX_ACP_COMMAND"))
 	if len(command) == 0 {
 		command = []string{"codex-acp", "--sandbox=read-only"}

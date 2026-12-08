@@ -62,6 +62,9 @@ func addTool(mcpServer *server.MCPServer, tool actool.CoreTool) error {
 	}
 	mcpTool := mcp.NewToolWithRawSchema(tool.Name(), tool.Description(), schema)
 	mcpServer.AddTool(mcpTool, func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		if os.Getenv("ARTEX_ACP_MCP_DEBUG") == "1" {
+			fmt.Fprintf(os.Stderr, "artex-acp-mcp: call %s\n", tool.Name())
+		}
 		input, err := json.Marshal(request.GetRawArguments())
 		if err != nil {
 			return nil, err

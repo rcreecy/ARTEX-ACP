@@ -229,7 +229,11 @@ func TestCodexACPOptInPlannerPersistsIntent(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(intents) == 0 {
-		t.Fatal("ACP planner did not persist an intent through the ARTEX ToolSet")
+		var diagnostics []string
+		for _, item := range itemsForACPDiagnostics(t, task) {
+			diagnostics = append(diagnostics, item)
+		}
+		t.Fatalf("ACP planner did not persist an intent through the ARTEX ToolSet; activities: %s", strings.Join(diagnostics, " | "))
 	}
 	items, _, err := task.Store.ActivityList(nil, 0, 100)
 	if err != nil {
@@ -241,6 +245,27 @@ func TestCodexACPOptInPlannerPersistsIntent(t *testing.T) {
 		}
 	}
 	t.Fatal("ACP planner tool evidence was not persisted")
+}
+
+func itemsForACPDiagnostics(t *testing.T, task *Task) []string {
+	t.Helper()
+	items, _, err := task.Store.ActivityList(nil, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, item := range items {
+		if item.Worker != "planner" {
+			continue
+		}
+		detail, detailErr := task.Store.ActivityDetail(item.ID)
+		if detailErr != nil {
+			out = append(out, item.Kind+": detail error")
+		} else {
+			out = append(out, item.Kind+": "+detail)
+		}
+	}
+	return out
 }
 
 func TestCodexACPOptInWorkerIntentEndToEnd(t *testing.T) {

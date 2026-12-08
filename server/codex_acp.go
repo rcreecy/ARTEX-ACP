@@ -89,6 +89,9 @@ func (e *Engine) executeCodexACPFor(ctx context.Context, t *Task, prompt, workin
 		if dsn := os.Getenv("ARTEX_PG_DSN"); dsn != "" {
 			mcpEnv = append(mcpEnv, acp.EnvVariable{Name: "ARTEX_PG_DSN", Value: dsn})
 		}
+		if os.Getenv("ARTEX_CODEX_ACP_DEBUG") == "1" {
+			mcpEnv = append(mcpEnv, acp.EnvVariable{Name: "ARTEX_ACP_MCP_DEBUG", Value: "1"})
+		}
 		mcpServers = append(mcpServers, acp.McpServer{Stdio: &acp.McpServerStdio{
 			Name:    "artex-planner-tools",
 			Command: mcpCommand[0],

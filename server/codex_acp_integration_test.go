@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
 )
 
@@ -245,6 +246,55 @@ func TestCodexACPOptInPlannerPersistsIntent(t *testing.T) {
 		}
 	}
 	t.Fatal("ACP planner tool evidence was not persisted")
+}
+
+func TestCodexACPPlannerLoopDispatchesACPWorker(t *testing.T) {
+	if os.Getenv("ARTEX_RUN_CODEX_ACP") != "1" || os.Getenv("ARTEX_PG_DSN") == "" || os.Getenv("ARTEX_CODEX_ACP_MCP_COMMAND") == "" {
+		t.Skip("set ARTEX_RUN_CODEX_ACP=1, ARTEX_PG_DSN, and ARTEX_CODEX_ACP_MCP_COMMAND for the local ACP planner-loop integration")
+	}
+	t.Setenv("ARTEX_CODEX_ACP_PLANNER", "1")
+	t.Setenv("ARTEX_CODEX_ACP_WORKER", "1")
+	t.Setenv("ARTEX_CODEX_ACP_MCP", "1")
+	m, err := NewManager(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	task, err := m.CreateTask("local ACP planner loop", "Synthetic loop gate: persist one safe local verification intent and execute it.", nil, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { m.pg.DeleteTask(mustTaskID(t, task.ID)) })
+
+	e := NewEngine(m)
+	e.SetAgentResolver(func(*Task) (*agent.Planner, *agent.Worker) {
+		// The ACP route must not require a separately billed Norma provider.
+		return nil, agent.NewWorker(nil, "", t.TempDir(), nil, 0, 0)
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	e.Run(ctx, task)
+
+	deadline := time.NewTimer(2 * time.Minute)
+	defer deadline.Stop()
+	tick := time.NewTicker(250 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		items, _, listErr := task.Store.ActivityList(nil, 0, 200)
+		if listErr != nil {
+			t.Fatal(listErr)
+		}
+		for _, item := range items {
+			if item.Worker == "codex-acp" && item.Kind == "result" {
+				return
+			}
+		}
+		select {
+		case <-deadline.C:
+			t.Fatal("ACP planner loop did not dispatch an ACP worker result")
+		case <-tick.C:
+		}
+	}
 }
 
 func itemsForACPDiagnostics(t *testing.T, task *Task) []string {

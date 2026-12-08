@@ -16,6 +16,7 @@
 | Controlled synthetic tools | Terminal capability is advertised only with an explicit command allowlist; `printf` execution passed and `sh` was rejected | complete |
 | Evidence activity translation | ACP tool-call and tool-update notifications are persisted as ARTEX `tool_use`/`tool_result` activities with task/session provenance | complete |
 | ARTEX evidence persistence | PostgreSQL-backed test verifies `tool_use`, `tool_result`, and terminal `result` rows for one synthetic task | test added; deployment run pending |
+| Opt-in worker routing | `ARTEX_CODEX_ACP_WORKER=1` routes claimed worker intents through ACP; planner and Norma path remain default | implementation complete; end-to-end worker-intent run pending |
 | Norma compatibility | Existing `agent` and `db` tests pass; planner/worker/provider code is unchanged | complete |
 
 ## Operation
@@ -29,6 +30,8 @@ codex-acp --sandbox=read-only
 `ARTEX_CODEX_ACP_COMMAND` can override the command for a controlled local installation. Keep the read-only sandbox for synthetic verification.
 
 Controlled terminal access is disabled by default. For a local synthetic probe only, set `ARTEX_CODEX_ACP_ALLOW_COMMANDS=printf` (comma-separated command names are supported). Commands run with a minimal `PATH`, the task working directory, no inherited environment, and a working-directory boundary. Shell interpreters and network tools must not be allowlisted.
+
+Worker routing is also disabled by default. Set `ARTEX_CODEX_ACP_WORKER=1` only for a controlled local task. The planner continues to use its existing configured provider, and the Norma worker path is unchanged when the variable is absent.
 
 The adapter owns ACP framing, Codex App Server translation, authentication, and session lifecycle. ARTEX records the returned session ID in the result activity metadata and uses ACP `session/resume` on the next dispatch. ARTEX receives the structured ACP response and persists one terminal `worker=codex-acp`, `kind=result` activity through the existing activity funnel. No API key or separately billed provider is used by this path.
 

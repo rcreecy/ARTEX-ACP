@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -1018,7 +1020,9 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 	var reason harness.TerminalReason
 	var wrote agent.WriteCounts
 	var err error
-	if hasChatMessage {
+	if codexACPWorkerEnabled() {
+		reason, wrote, err = e.executeCodexACPIntent(workCtx, t, intent, message)
+	} else if hasChatMessage {
 		reason, wrote, err = worker.ExecuteWithMessage(workCtx, name, wTaskID, e.m.assets, t.Store, intent, hooks, emit, e.m.enrich, t.NotifyFinding, requestID, message)
 	} else {
 		reason, wrote, err = worker.Execute(workCtx, name, wTaskID, e.m.assets, t.Store, intent, hooks, emit, e.m.enrich, t.NotifyFinding)
@@ -1037,7 +1041,9 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 			break // 退避期间被取消（终止/暂停）→ 交给下方分支处理
 		}
 		e.BeginLLMCall(t.ID)
-		if hasChatMessage {
+		if codexACPWorkerEnabled() {
+			reason, wrote, err = e.executeCodexACPIntent(workCtx, t, intent, message)
+		} else if hasChatMessage {
 			reason, wrote, err = worker.ExecuteWithMessage(workCtx, name, wTaskID, e.m.assets, t.Store, intent, hooks, emit, e.m.enrich, t.NotifyFinding, requestID, message)
 		} else {
 			reason, wrote, err = worker.Execute(workCtx, name, wTaskID, e.m.assets, t.Store, intent, hooks, emit, e.m.enrich, t.NotifyFinding)
@@ -1154,6 +1160,27 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 	e.touch(t.ID)
 	t.NotifyDone(intent.ID) // results changed the graph -> wake the planner (with the just-finished intent id)
 	return true
+}
+
+func codexACPWorkerEnabled() bool { return os.Getenv("ARTEX_CODEX_ACP_WORKER") == "1" }
+
+// executeCodexACPIntent is the opt-in alternative worker path. It deliberately
+// leaves planner/provider routing and ARTEX's Norma worker untouched. ACP gets
+// the persisted intent payload plus any human steering message, and its result
+// is recorded through ExecuteCodexACP's normal activity/provenance funnel.
+func (e *Engine) executeCodexACPIntent(ctx context.Context, t *Task, intent *db.Node, message string) (harness.TerminalReason, agent.WriteCounts, error) {
+	prompt := "ARTEX worker intent. Complete this local task and report a concise result.\nIntent payload:\n" + string(intent.Payload)
+	if message != "" {
+		prompt += "\nOperator message:\n" + message
+	}
+	workingDir := filepath.Join(e.m.dir, "tasks", t.ID)
+	if _, err := os.Stat(workingDir); err != nil {
+		return harness.ReasonModelError, agent.WriteCounts{}, fmt.Errorf("Codex ACP worker working directory: %w", err)
+	}
+	if _, err := e.ExecuteCodexACP(ctx, t, prompt, workingDir); err != nil {
+		return harness.ReasonModelError, agent.WriteCounts{}, err
+	}
+	return harness.ReasonCompleted, agent.WriteCounts{}, nil
 }
 
 // runDetachedIntent runs one paused intent OUTSIDE the worker pool in its own

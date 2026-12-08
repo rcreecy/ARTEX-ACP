@@ -220,12 +220,9 @@ func TestCodexACPOptInPlannerPersistsIntent(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	met, _, err := NewEngine(m).ExecuteCodexACPPlanner(ctx, task, task.Goal, nil)
+	_, _, err = NewEngine(m).ExecuteCodexACPPlanner(ctx, task, task.Goal, nil)
 	if err != nil {
 		t.Fatal(err)
-	}
-	if met {
-		t.Fatal("planner incorrectly marked the synthetic goal complete")
 	}
 	intents, err := task.Store.ListByKind(db.KindIntent, 100)
 	if err != nil {

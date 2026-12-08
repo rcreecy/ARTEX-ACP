@@ -50,7 +50,8 @@ set `ARTEX_CODEX_ACP_ALL=1`. This covers goal decomposition, planner/worker
 runtime providers, main-agent task chat, and compaction calls. The ACP worker and
 planner loop switches are implied by this mode; the normal provider path remains
 available by unsetting the variable. Side-question exchanges and unrelated
-process-global provider diagnostics remain outside this task-runtime switch.
+process-global provider diagnostics are also routed through ACP in this mode;
+side-question sessions use a separate persisted ACP session per parent context.
 
 The PostgreSQL-backed worker-routing test creates one synthetic intent, claims it through the normal frontier, and verifies `done` plus a persisted ACP result:
 

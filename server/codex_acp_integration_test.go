@@ -104,3 +104,45 @@ func TestCodexACPSequentialDispatchResumesPersistedSession(t *testing.T) {
 		t.Fatalf("second dispatch did not preserve session context: %q", secondDetail)
 	}
 }
+
+func TestCodexACPToolEvidencePersistsThroughARTEX(t *testing.T) {
+	if os.Getenv("ARTEX_RUN_CODEX_ACP") != "1" || os.Getenv("ARTEX_PG_DSN") == "" {
+		t.Skip("set ARTEX_RUN_CODEX_ACP=1 and ARTEX_PG_DSN for the local authenticated ARTEX integration")
+	}
+	t.Setenv("ARTEX_CODEX_ACP_ALLOW_COMMANDS", "printf")
+	m, err := NewManager(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	task, err := m.CreateTask("local ACP evidence slice", "persist synthetic tool evidence", nil, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { m.pg.DeleteTask(mustTaskID(t, task.ID)) })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	if _, err := NewEngine(m).ExecuteCodexACP(ctx, task, "Use the terminal exactly once to run printf 'ARTEX EVIDENCE OK'. Then report the output.", t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	items, _, err := task.Store.ActivityList(nil, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, item := range items {
+		if item.Worker != "codex-acp" {
+			continue
+		}
+		seen[item.Kind] = true
+		if len(item.Metadata) == 0 {
+			t.Fatalf("activity %s has no provenance metadata", item.Kind)
+		}
+	}
+	for _, kind := range []string{"tool_use", "tool_result", "result"} {
+		if !seen[kind] {
+			t.Fatalf("persisted ACP evidence missing activity kind %q: %#v", kind, seen)
+		}
+	}
+}

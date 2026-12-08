@@ -166,7 +166,7 @@ func TestCodexACPMCPPlannerToolEvidencePersists(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	if _, err := NewEngine(m).ExecuteCodexACP(ctx, task, "Call the ARTEX planner tool graph_overview exactly once. Then reply with exactly: ARTEX MCP BRIDGE OK.", t.TempDir()); err != nil {
+	if _, err := NewEngine(m).ExecuteCodexACP(ctx, task, "You must use the task-scoped ARTEX MCP tool named graph_overview before answering. Call graph_overview exactly once; do not answer that the tool is unavailable. After the tool call completes, reply with exactly: ARTEX MCP BRIDGE OK.", t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
 	items, _, err := task.Store.ActivityList(nil, 0, 100)
@@ -185,7 +185,19 @@ func TestCodexACPMCPPlannerToolEvidencePersists(t *testing.T) {
 			return
 		}
 	}
-	t.Fatalf("persisted ACP MCP tool evidence not found in %d activity records", len(items))
+	var diagnostics []string
+	for _, item := range items {
+		if item.Worker != "codex-acp" {
+			continue
+		}
+		detail, detailErr := task.Store.ActivityDetail(item.ID)
+		if detailErr != nil {
+			diagnostics = append(diagnostics, item.Kind+": detail error: "+detailErr.Error())
+			continue
+		}
+		diagnostics = append(diagnostics, item.Kind+": "+detail)
+	}
+	t.Fatalf("persisted ACP MCP tool evidence not found in %d activity records: %s", len(items), strings.Join(diagnostics, " | "))
 }
 
 func TestCodexACPOptInWorkerIntentEndToEnd(t *testing.T) {

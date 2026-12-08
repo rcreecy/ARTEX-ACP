@@ -80,7 +80,16 @@ func (c Client) Execute(ctx context.Context, prompt string) (Result, error) {
 		}
 		sessionID = session.SessionId
 	} else if _, err := conn.ResumeSession(ctx, acp.ResumeSessionRequest{SessionId: sessionID, Cwd: c.WorkingDir, McpServers: []acp.McpServer{}}); err != nil {
-		return Result{}, fmt.Errorf("codex ACP resume session %s: %w", c.SessionID, err)
+		// A persisted session can outlive the adapter/backend that created it.
+		// Resume is attempted first for continuity; if the agent rejects the
+		// session, create a fresh session before sending the prompt. This keeps a
+		// restart from permanently wedging an ARTEX task while never replaying the
+		// prompt after a successful resume.
+		session, newErr := conn.NewSession(ctx, acp.NewSessionRequest{Cwd: c.WorkingDir, McpServers: []acp.McpServer{}})
+		if newErr != nil {
+			return Result{}, fmt.Errorf("codex ACP resume session %s: %w (fresh session: %v)", c.SessionID, err, newErr)
+		}
+		sessionID = session.SessionId
 	}
 	if _, err := conn.Prompt(ctx, acp.PromptRequest{SessionId: sessionID, Prompt: []acp.ContentBlock{acp.TextBlock(prompt)}}); err != nil {
 		return Result{}, fmt.Errorf("codex ACP prompt: %w", err)

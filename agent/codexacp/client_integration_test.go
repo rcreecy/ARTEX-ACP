@@ -74,3 +74,22 @@ func TestSubscriptionBackedCodexACPCancellation(t *testing.T) {
 		t.Fatal("cancelled ACP execution did not terminate")
 	}
 }
+
+func TestSubscriptionBackedCodexACPRecoversStaleSession(t *testing.T) {
+	if os.Getenv("ARTEX_RUN_CODEX_ACP") != "1" {
+		t.Skip("set ARTEX_RUN_CODEX_ACP=1 for the local authenticated Codex integration")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	result, err := (Client{
+		Command:    []string{"/home/ryanc/.local/bin/codex-acp", "--sandbox=read-only"},
+		WorkingDir: t.TempDir(),
+		SessionID:  "00000000-0000-0000-0000-000000000000",
+	}).Execute(ctx, "Reply exactly: STALE SESSION RECOVERED.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(result.Text, "STALE SESSION RECOVERED") || result.SessionID == "00000000-0000-0000-0000-000000000000" {
+		t.Fatalf("stale session did not recover: session=%q text=%q", result.SessionID, result.Text)
+	}
+}

@@ -10,6 +10,7 @@
 | ARTEX result persistence path | `Engine.ExecuteCodexACP` calls the existing `emitActivity`/`ExplorationStore.AppendActivity` funnel; DB-backed integration test added | implementation complete; DB run pending deployment DSN |
 | Session continuation | Fresh adapter process resumed the prior session via ACP `session/resume`; prior context was recalled | complete |
 | Cancellation | Context cancellation terminated the adapter-backed execution within the bounded test timeout | complete |
+| Stale-session recovery | Rejected persisted session falls back to a fresh ACP session before prompt dispatch | complete |
 | Norma compatibility | Existing `agent` and `db` tests pass; planner/worker/provider code is unchanged | complete |
 
 ## Operation

@@ -425,6 +425,46 @@ func TestCodexACPAllRoutesGoalDecompositionThroughSubscription(t *testing.T) {
 	}
 }
 
+func TestCodexACPAllRoutesMainAgentConsumerThroughSubscription(t *testing.T) {
+	if os.Getenv("ARTEX_RUN_CODEX_ACP") != "1" || os.Getenv("ARTEX_PG_DSN") == "" || os.Getenv("ARTEX_CODEX_ACP_MCP_COMMAND") == "" {
+		t.Skip("set ARTEX_RUN_CODEX_ACP=1, ARTEX_PG_DSN, and ARTEX_CODEX_ACP_MCP_COMMAND for the all-consumer ACP integration")
+	}
+	t.Setenv("ARTEX_CODEX_ACP_ALL", "1")
+	m, err := NewManager(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	task, err := m.CreateTask("local ACP main-agent consumer", "persist one safe local operator hint", nil, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { m.pg.DeleteTask(mustTaskID(t, task.ID)) })
+
+	s := &Server{m: m, engine: NewEngine(m)}
+	runtime := &taskLLMRuntime{s: s, taskID: task.ID, agentKey: "mainagent"}
+	selection, err := runtime.current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	_, _, _, err = selection.provider.Complete(ctx, llm.CompletionRequest{
+		System:   []string{"You are the ARTEX main agent."},
+		Messages: []llm.Message{llm.UserText("Call add_hint exactly once with the text: ACP MAIN AGENT HINT. Then reply briefly.")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hints, err := task.Store.ListByKind(db.KindHint, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hints) == 0 {
+		t.Fatal("ACP all-consumer provider did not persist the main-agent hint")
+	}
+}
+
 func itemsForACPDiagnostics(t *testing.T, task *Task) []string {
 	t.Helper()
 	items, _, err := task.Store.ActivityList(nil, 0, 100)

@@ -91,7 +91,8 @@ func (c Client) Execute(ctx context.Context, prompt string) (Result, error) {
 		}
 		sessionID = session.SessionId
 	}
-	if _, err := conn.Prompt(ctx, acp.PromptRequest{SessionId: sessionID, Prompt: []acp.ContentBlock{acp.TextBlock(prompt)}}); err != nil {
+	promptResult, err := conn.Prompt(ctx, acp.PromptRequest{SessionId: sessionID, Prompt: []acp.ContentBlock{acp.TextBlock(prompt)}})
+	if err != nil {
 		return Result{}, fmt.Errorf("codex ACP prompt: %w", err)
 	}
 	client.closeUpdates()
@@ -103,7 +104,7 @@ func (c Client) Execute(ctx context.Context, prompt string) (Result, error) {
 			text += update.Update.AgentMessageChunk.Content.Text.Text
 		}
 	}
-	return Result{SessionID: string(sessionID), Text: text, Usage: usage}, nil
+	return Result{SessionID: string(sessionID), Text: text, StopReason: string(promptResult.StopReason), Usage: usage}, nil
 }
 
 type client struct {

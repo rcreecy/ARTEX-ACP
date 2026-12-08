@@ -28,6 +28,9 @@ func TestSubscriptionBackedCodexACP(t *testing.T) {
 	if result.SessionID == "" {
 		t.Fatal("ACP result did not include a session id")
 	}
+	if result.StopReason == "" {
+		t.Fatal("ACP result did not include a stop reason")
+	}
 }
 
 func TestSubscriptionBackedCodexACPResumesSession(t *testing.T) {

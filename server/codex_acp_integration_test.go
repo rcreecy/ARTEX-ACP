@@ -240,6 +240,7 @@ func TestCodexACPRestartReconcilesPersistedSession(t *testing.T) {
 	}
 	var sessionIDs []string
 	var postRestart string
+	var resultDetails []string
 	for _, item := range items {
 		if item.Worker != "codex-acp" || item.Kind != "result" {
 			continue
@@ -255,12 +256,14 @@ func TestCodexACPRestartReconcilesPersistedSession(t *testing.T) {
 			t.Fatal(detailErr)
 		} else if strings.Contains(detail, "POST-RESTART OK") {
 			postRestart = detail
+		} else {
+			resultDetails = append(resultDetails, detail)
 		}
 	}
 	if len(sessionIDs) != 2 || sessionIDs[0] == "" || sessionIDs[0] != sessionIDs[1] {
 		t.Fatalf("manager restart did not preserve ACP session: %#v", sessionIDs)
 	}
 	if !strings.Contains(postRestart, "ARTEX MANAGER RESTART MARKER") {
-		t.Fatalf("post-restart execution did not preserve context: %q", postRestart)
+		t.Fatalf("post-restart execution did not preserve context: session_ids=%#v post_restart=%q other_results=%#v", sessionIDs, postRestart, resultDetails)
 	}
 }

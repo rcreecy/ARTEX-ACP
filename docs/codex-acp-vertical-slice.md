@@ -17,6 +17,7 @@
 | Evidence activity translation | ACP tool-call and tool-update notifications are persisted as ARTEX `tool_use`/`tool_result` activities with task/session provenance | complete |
 | ARTEX evidence persistence | PostgreSQL-backed test verifies `tool_use`, `tool_result`, and terminal `result` rows for one synthetic task | test added; deployment run pending |
 | Opt-in worker routing | `ARTEX_CODEX_ACP_WORKER=1` routes claimed worker intents through ACP; planner and Norma path remain default | implementation complete; end-to-end test added |
+| Opt-in planner routing | `ARTEX_CODEX_ACP_PLANNER=1` runs the planner loop through ACP + task-scoped MCP; existing Norma planner remains default | implementation complete; loop gate passes |
 | ARTEX restart reconciliation | Test closes/recreates the manager, reloads the task, resumes the persisted ACP session, and verifies context | test added; deployment run pending |
 | Norma compatibility | Existing `agent` and `db` tests pass; planner/worker/provider code is unchanged | complete |
 
@@ -34,6 +35,16 @@ Controlled terminal access is disabled by default. For a local synthetic probe o
 
 Worker routing is also disabled by default. Set `ARTEX_CODEX_ACP_WORKER=1` only for a controlled local task. The planner continues to use its existing configured provider, and the Norma worker path is unchanged when the variable is absent.
 
+Planner routing is disabled by default. Set both `ARTEX_CODEX_ACP_PLANNER=1` and
+`ARTEX_CODEX_ACP_MCP=1` for a controlled local task. The ACP planner uses the
+existing task-scoped `PlannerTools()` over MCP, persists intents and goal
+decisions through the existing stores, and seeds the task goal node when the
+providerless route has not run Norma goal decomposition. When MCP is enabled and
+the default adapter command is used, ARTEX passes
+`--mcp-approval-policy=allow` because a headless test cannot answer an interactive
+approval prompt; ARTEX remains the authorization boundary for the exposed tools.
+The existing Norma planner is unchanged when the variable is absent.
+
 The PostgreSQL-backed worker-routing test creates one synthetic intent, claims it through the normal frontier, and verifies `done` plus a persisted ACP result:
 
 ```bash
@@ -44,6 +55,13 @@ Manager restart reconciliation:
 
 ```bash
 ARTEX_RUN_CODEX_ACP=1 go test ./server -run TestCodexACPRestartReconcilesPersistedSession -v
+```
+
+Planner loop, restart, and cancellation gates:
+
+```bash
+ARTEX_RUN_CODEX_ACP=1 ARTEX_CODEX_ACP_PLANNER=1 ARTEX_CODEX_ACP_WORKER=1 \
+  go test ./server -run 'TestCodexACPPlanner(LoopDispatchesACPWorker|RestartResumesPersistedSession|CancellationPreservesTask)$' -v
 ```
 
 The adapter owns ACP framing, Codex App Server translation, authentication, and session lifecycle. ARTEX records the returned session ID in the result activity metadata and uses ACP `session/resume` on the next dispatch. ARTEX receives the structured ACP response and persists one terminal `worker=codex-acp`, `kind=result` activity through the existing activity funnel. No API key or separately billed provider is used by this path.
@@ -85,10 +103,12 @@ Enable it for an ACP execution with `ARTEX_CODEX_ACP_MCP=1` and point
 `artex-acp-mcp` is on `PATH`). The MCP child receives only the task/exploration
 identity, working directory, and configured `ARTEX_PG_DSN`.
 
-The planner is still not switched to ACP automatically. Norma v0.4.3's
-`agentcore` planner loop remains the default and preserves its existing lifecycle
-and provider contracts. The bridge is the verified service boundary needed before
-controlled planner routing can be enabled; planner prompt/decision routing and
-full mandatory-consumer migration remain open.
+The planner route is now available behind the explicit opt-in flag, but it is not
+the deployment default. Norma v0.4.3's `agentcore` planner loop remains the
+default and preserves its existing lifecycle and provider contracts. Goal
+decomposition, the main interactive agent, compaction/summary inference, and any
+other mandatory inference consumer still use their existing provider paths; they
+have not been silently redirected to ACP. Those consumers remain the feature gap
+for a full subscription-only mission.
 
 Session IDs now persist in activity metadata, cancellation/restart behavior is covered at the adapter boundary, and the DB-backed ARTEX manager-restart test has passed.

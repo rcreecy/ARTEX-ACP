@@ -212,7 +212,7 @@ func TestCodexACPOptInPlannerPersistsIntent(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.Close()
-	task, err := m.CreateTask("local ACP planner gate", "create one safe local verification intent", nil, 0, 0)
+	task, err := m.CreateTask("local ACP planner gate", "Synthetic gate: persist exactly one safe local verification intent. This gate is not complete until add_intent succeeds; do not call prove_goal.", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

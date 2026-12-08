@@ -34,7 +34,14 @@ func TestCodexACPSyntheticTaskPersistsResult(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, item := range items {
-		if item.Worker == "codex-acp" && item.Kind == "result" && strings.Contains(item.Detail, "ARTEX PERSISTED ACP RESULT") {
+		if item.Worker != "codex-acp" || item.Kind != "result" {
+			continue
+		}
+		detail, detailErr := task.Store.ActivityDetail(item.ID)
+		if detailErr != nil {
+			t.Fatal(detailErr)
+		}
+		if strings.Contains(detail, "ARTEX PERSISTED ACP RESULT") {
 			return
 		}
 	}

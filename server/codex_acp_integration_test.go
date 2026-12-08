@@ -146,3 +146,49 @@ func TestCodexACPToolEvidencePersistsThroughARTEX(t *testing.T) {
 		}
 	}
 }
+
+func TestCodexACPOptInWorkerIntentEndToEnd(t *testing.T) {
+	if os.Getenv("ARTEX_RUN_CODEX_ACP") != "1" || os.Getenv("ARTEX_PG_DSN") == "" {
+		t.Skip("set ARTEX_RUN_CODEX_ACP=1 and ARTEX_PG_DSN for the local authenticated ARTEX integration")
+	}
+	t.Setenv("ARTEX_CODEX_ACP_WORKER", "1")
+	m, err := NewManager(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	task, err := m.CreateTask("local ACP worker route", "complete one synthetic intent", nil, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { m.pg.DeleteTask(mustTaskID(t, task.ID)) })
+	intentID, err := task.Store.AddIntent(map[string]any{
+		"text": "Reply exactly: ARTEX OPT-IN WORKER OK. This is a local non-destructive synthetic intent.",
+	}, 1, nil, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	if !NewEngine(m).runWorkerStep(ctx, task, "codex-acp-test-worker", nil) {
+		t.Fatal("worker step did not claim the synthetic intent")
+	}
+	intent, err := task.Store.GetNode(intentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if intent == nil || intent.State != "done" {
+		t.Fatalf("ACP worker intent did not complete: %#v", intent)
+	}
+	items, _, err := task.Store.ActivityList(nil, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range items {
+		if item.Worker == "codex-acp" && item.Kind == "result" {
+			return
+		}
+	}
+	t.Fatal("ACP worker result activity was not persisted")
+}

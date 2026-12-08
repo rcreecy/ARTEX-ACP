@@ -2052,3 +2052,10 @@ func (t *ToolSet) PlannerTools() []actool.CoreTool {
 		t.listUntestedAssets(),
 	}
 }
+
+// GoalsTools returns the domain tools used by the one-shot goal decomposer.
+// It is exported for the narrow ACP MCP bridge; the handlers remain the same
+// ToolSet implementations used by the Norma agent path.
+func (t *ToolSet) GoalsTools() []actool.CoreTool {
+	return []actool.CoreTool{t.setGoals(), t.setConstraints(), t.addTaskScope()}
+}

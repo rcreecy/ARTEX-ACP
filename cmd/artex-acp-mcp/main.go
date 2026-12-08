@@ -44,10 +44,25 @@ func run() error {
 
 	tools := agent.NewToolSet(d.Exploration(explorationID), "planner")
 	tools.SetTaskID(taskID)
+	assets := d.Assets()
+	tools.SetAssetStore(assets, assets.Companies())
 	mcpServer := server.NewMCPServer("artex-planner-tools", "0.1.0")
-	plannerTools := tools.PlannerTools()
-	fmt.Fprintf(os.Stderr, "artex-acp-mcp: task=%d exploration=%d tools=%d\n", taskID, explorationID, len(plannerTools))
-	for _, tool := range plannerTools {
+	toolSet := tools.PlannerTools()
+	agentKey := os.Getenv("ARTEX_ACP_MCP_AGENT")
+	switch agentKey {
+	case "goals":
+		toolSet = tools.GoalsTools()
+	case "worker":
+		toolSet = tools.WorkerTools()
+	case "mainagent":
+		toolSet = tools.MainAgentTools()
+	case "", "planner":
+		agentKey = "planner"
+	default:
+		return fmt.Errorf("unsupported ARTEX_ACP_MCP_AGENT %q", agentKey)
+	}
+	fmt.Fprintf(os.Stderr, "artex-acp-mcp: agent=%s task=%d exploration=%d tools=%d\n", agentKey, taskID, explorationID, len(toolSet))
+	for _, tool := range toolSet {
 		if err := addTool(mcpServer, tool); err != nil {
 			return err
 		}

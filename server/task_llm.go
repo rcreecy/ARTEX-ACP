@@ -7,12 +7,15 @@ import (
 	"fmt"
 	"iter"
 	"log"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/agent/codexacp"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/llmrec"
 	"github.com/Autumn-27/norma/llm"
@@ -51,6 +54,8 @@ type taskLLMRuntime struct {
 	s        *Server
 	taskID   string
 	agentKey string
+	acpMu    sync.Mutex
+	acpProv  llm.Provider
 }
 
 type taskLLMError struct {
@@ -122,6 +127,10 @@ func (r *taskLLMRuntime) current() (taskLLMSelection, error) {
 	r.s.syncTaskLLMState(pt)
 	t, _ := r.s.m.Task(r.taskID)
 	sel := taskLLMSelection{task: t, revision: pt.LLMChainRevision}
+	if codexACPAllEnabled() {
+		sel.provider = r.acpProvider(t)
+		return sel, nil
+	}
 	if prov, cfg, ok := r.s.agentBindingProvider(r.agentKey); ok {
 		sel.provider, sel.retry = prov, cfg.Retry
 		return sel, nil
@@ -152,6 +161,9 @@ func (r *taskLLMRuntime) current() (taskLLMSelection, error) {
 // the caller. If failover switches profiles, the change takes effect on the next
 // agent run (a fresh Session is built per run in captureRun).
 func (r *taskLLMRuntime) activeCfg() (agent.Config, bool) {
+	if codexACPAllEnabled() {
+		return agent.Config{}, true
+	}
 	taskNum, err := parseTaskID(r.taskID)
 	if err != nil {
 		return agent.Config{}, false
@@ -172,6 +184,64 @@ func (r *taskLLMRuntime) activeCfg() (agent.Config, bool) {
 		return cfg, true
 	}
 	return agent.Config{}, false
+}
+
+func codexACPAllEnabled() bool { return os.Getenv("ARTEX_CODEX_ACP_ALL") == "1" }
+
+func (r *taskLLMRuntime) acpProvider(t *Task) llm.Provider {
+	r.acpMu.Lock()
+	defer r.acpMu.Unlock()
+	if r.acpProv != nil {
+		return r.acpProv
+	}
+	if t == nil {
+		return nil
+	}
+	command := strings.Fields(os.Getenv("ARTEX_CODEX_ACP_COMMAND"))
+	if len(command) == 0 {
+		sandbox := os.Getenv("ARTEX_CODEX_ACP_SANDBOX")
+		if sandbox == "" {
+			sandbox = "read-only"
+		}
+		command = []string{"codex-acp", "--sandbox=" + sandbox, "--mcp-approval-policy=allow"}
+	}
+	mcpCommand := strings.Fields(os.Getenv("ARTEX_CODEX_ACP_MCP_COMMAND"))
+	if len(mcpCommand) == 0 {
+		mcpCommand = []string{"artex-acp-mcp"}
+	}
+	dataDir := filepath.Join(r.s.m.dir, "tasks", t.ID)
+	_ = os.MkdirAll(dataDir, 0o700)
+	workerName := r.agentKey
+	if workerName == "goals" {
+		workerName = "planner"
+	}
+	provider := &codexacp.Provider{
+		Command:       command,
+		WorkingDir:    dataDir,
+		SessionFile:   filepath.Join(r.s.m.dir, "acp-sessions", t.ID+"-"+r.agentKey+".json"),
+		TaskID:        t.ID,
+		ExplorationID: t.ExpID,
+		MCPCommand:    mcpCommand,
+		MCPAgent:      r.agentKey,
+		MCPDataDir:    dataDir,
+		AllowCommands: nil,
+		OnResult: func(result codexacp.Result) {
+			meta, _ := json.Marshal(map[string]string{
+				"execution_backend": "codex-acp",
+				"task_id":           t.ID,
+				"codex_session_id":  result.SessionID,
+				"evidence_kind":     "provider",
+			})
+			for _, detail := range result.ToolUses {
+				r.s.engine.emitActivity(t, db.Activity{Worker: workerName, Kind: "tool_use", Summary: "ACP provider tool call", Detail: detail, Metadata: meta})
+			}
+			for _, detail := range result.ToolResults {
+				r.s.engine.emitActivity(t, db.Activity{Worker: workerName, Kind: "tool_result", Summary: "ACP provider tool result", Detail: detail, Metadata: meta})
+			}
+		},
+	}
+	r.acpProv = provider
+	return provider
 }
 
 // nonStreaming reports whether the task's currently-active LLM source is set to
@@ -522,6 +592,9 @@ func (s *Server) globalProvider() (llm.Provider, agent.Config, bool) {
 func (s *Server) taskRuntimeAvailable(t *Task, agentKeys ...string) bool {
 	if t == nil || len(agentKeys) == 0 {
 		return false
+	}
+	if codexACPAllEnabled() {
+		return true
 	}
 	state := t.llmStateSnapshot()
 	unboundReady := false

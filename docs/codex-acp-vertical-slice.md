@@ -1,0 +1,42 @@
+# ARTEX Codex ACP vertical slice
+
+## Milestone ledger
+
+| Milestone | Evidence | Status |
+|---|---|---|
+| Isolated implementation | Branch-local copy; live `/home/ryanc/research/artex` unchanged | complete |
+| Established adapter reuse | Baldaworks `codex-acp` v1.9.3, launched as a subprocess; ARTEX uses `coder/acp-go-sdk` v0.20.0 for the client boundary | complete |
+| Subscription-backed ACP turn | `ARTEX_RUN_CODEX_ACP=1 go test ./agent/codexacp -run TestSubscriptionBackedCodexACP -v`; Codex CLI 0.174.0, ChatGPT auth, read-only sandbox | complete |
+| ARTEX result persistence path | `Engine.ExecuteCodexACP` calls the existing `emitActivity`/`ExplorationStore.AppendActivity` funnel; DB-backed integration test added | implementation complete; DB run pending deployment DSN |
+| Norma compatibility | Existing `agent` and `db` tests pass; planner/worker/provider code is unchanged | complete |
+
+## Operation
+
+This slice is opt-in and does not replace the existing Norma path. A caller with an existing ARTEX `Task` invokes `Engine.ExecuteCodexACP`, supplying a local working directory and prompt. The default command is:
+
+```text
+codex-acp --sandbox=read-only
+```
+
+`ARTEX_CODEX_ACP_COMMAND` can override the command for a controlled local installation. Keep the read-only sandbox for synthetic verification.
+
+The adapter owns ACP framing, Codex App Server translation, authentication, and session lifecycle. ARTEX receives the structured ACP response and persists one terminal `worker=codex-acp`, `kind=result` activity through the existing activity funnel. No API key or separately billed provider is used by this path.
+
+## Verification
+
+The adapter-only test is intentionally safe and requires no database. The ARTEX persistence test is gated by both `ARTEX_RUN_CODEX_ACP=1` and `ARTEX_PG_DSN`; it creates and deletes a synthetic local task and never targets an external security asset:
+
+```bash
+ARTEX_RUN_CODEX_ACP=1 go test ./agent/codexacp -run TestSubscriptionBackedCodexACP -v
+ARTEX_RUN_CODEX_ACP=1 ARTEX_PG_DSN='postgres://...' go test ./server -run TestCodexACPSyntheticTaskPersistsResult -v
+```
+
+The current deployment keeps its database DSN inside the service/container environment, so the second command must be run from that deployment context or with its existing DSN supplied by the operator. The test skips rather than guessing credentials.
+
+## Rollback
+
+Because the change is isolated and opt-in, rollback is either removing the two new Go files and the integration tests, or reverting the isolated commit. The existing Norma execution path requires no configuration change and remains the default.
+
+## Remaining gaps
+
+Persistent ACP session IDs, sequential dispatch, cancellation reconciliation, restart recovery, evidence/coverage tool access, and planner/mandatory-consumer routing are subsequent gates. They are intentionally not enabled by this first vertical slice.

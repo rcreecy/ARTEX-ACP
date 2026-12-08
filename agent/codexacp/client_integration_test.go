@@ -1,0 +1,31 @@
+package codexacp
+
+import (
+	"context"
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestSubscriptionBackedCodexACP(t *testing.T) {
+	if os.Getenv("ARTEX_RUN_CODEX_ACP") != "1" {
+		t.Skip("set ARTEX_RUN_CODEX_ACP=1 for the local authenticated Codex integration")
+	}
+	workdir := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	result, err := (Client{
+		Command:    []string{"/home/ryanc/.local/bin/codex-acp", "--sandbox=read-only"},
+		WorkingDir: workdir,
+	}).Execute(ctx, "Reply with exactly: ARTEX ACP VERTICAL SLICE OK. Do not call tools and do not modify files.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(result.Text, "ARTEX ACP VERTICAL SLICE OK") {
+		t.Fatalf("unexpected structured ACP result: %q", result.Text)
+	}
+	if result.SessionID == "" {
+		t.Fatal("ACP result did not include a session id")
+	}
+}

@@ -35,6 +35,7 @@ type ChatAgent struct {
 	nonStreamingFn func() bool  // resolver: use non-streaming (Complete) path? (nil = streaming)
 	noaEnabledFn   func() bool  // resolver: use experimental noa compaction? (nil = off)
 	maxTokensFn    func() int   // resolver: per-reply output cap (nil/0 = send no cap)
+	acpToolBridge  bool         // ACP provider owns tools through its MCP session
 }
 
 func NewChatAgent(prov llm.Provider, model, workDir string, tx *transcript.Store, window int) *ChatAgent {
@@ -55,6 +56,11 @@ func (c *ChatAgent) SetNoaEnabled(fn func() bool) { c.noaEnabledFn = fn }
 // SetMaxTokens wires a resolver for the per-reply output cap. nil/unset or 0 =
 // send no cap and let the endpoint decide. Read per run, like nonStreaming.
 func (c *ChatAgent) SetMaxTokens(fn func() int) { c.maxTokensFn = fn }
+
+// SetACPToolBridge makes the ACP session's MCP tool server authoritative for
+// this chat agent. The local Norma tool list is still used by the legacy path,
+// but an ACP provider cannot consume llm.CompletionRequest.Tools directly.
+func (c *ChatAgent) SetACPToolBridge(on bool) { c.acpToolBridge = on }
 
 func (c *ChatAgent) maxTokens() int {
 	if c.maxTokensFn == nil {
@@ -118,10 +124,14 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 	// Pure assistant: DefaultTools as the base; AugmentTools layers in the key's
 	// visible skills/MCP and lets the DB tools table filter/override. DefaultTools
 	// have no tools-table rows, so they always pass through.
-	base := actool.DefaultTools()
 	ctx = WithRunInfo(ctx, RunInfo{SessionID: sessionID})
-	tools, def, cleanup := AugmentTools(ctx, agentKey, base)
-	defer cleanup()
+	var tools []actool.CoreTool
+	var def DeferredInfo
+	cleanup := func() {}
+	if !c.acpToolBridge {
+		tools, def, cleanup = AugmentTools(ctx, agentKey, actool.DefaultTools())
+		defer cleanup()
+	}
 
 	system, boundary := deferredSystem(chatSystem(agentKey, c.workDir, sessionWorkDir), def)
 	opts := agentcore.Options{

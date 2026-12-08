@@ -510,6 +510,141 @@ func TestCodexACPAllRoutesGlobalConversationThroughSubscription(t *testing.T) {
 	}
 }
 
+func TestCodexACPAllRoutesGlobalConversationToolsThroughSubscription(t *testing.T) {
+	if os.Getenv("ARTEX_RUN_CODEX_ACP") != "1" || os.Getenv("ARTEX_PG_DSN") == "" || os.Getenv("ARTEX_CODEX_ACP_MCP_COMMAND") == "" {
+		t.Skip("set ARTEX_RUN_CODEX_ACP=1, ARTEX_PG_DSN, and ARTEX_CODEX_ACP_MCP_COMMAND for the global conversation tool bridge integration")
+	}
+	t.Setenv("ARTEX_CODEX_ACP_ALL", "1")
+	m, err := NewManager(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	conversation, err := m.pg.CreateConversation("mainagent", "local ACP global conversation tools", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = m.pg.DeleteConversation(conversation.ID) })
+
+	s := &Server{m: m, engine: NewEngine(m), ctx: context.Background()}
+	chat := s.resolveChatAgent(conversation)
+	if chat == nil {
+		t.Fatal("ACP all-consumer mode did not resolve a global conversation agent")
+	}
+	sessionWorkDir := filepath.Join(m.dir, "sessions", fmt.Sprintf("conv-%d", conversation.ID))
+	if err := os.MkdirAll(sessionWorkDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const marker = "ARTEX GENERIC CHAT READ BRIDGE MARKER"
+	if err := os.WriteFile(filepath.Join(sessionWorkDir, "bridge-proof.txt"), []byte(marker+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	text, err := chat.Chat(ctx, conversation.AgentKey, fmt.Sprintf("conv-%d", conversation.ID),
+		"Use the Read tool exposed by the artex-chat-tools MCP server exactly once to read bridge-proof.txt from the current working directory. Then reply with exactly: ARTEX CHAT TOOL BRIDGE OK and include the file marker.",
+		5, 2*time.Minute, false, func(activity db.Activity) {
+			_, _ = m.pg.AppendConvActivity(conversation.ID, activity)
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text, "ARTEX CHAT TOOL BRIDGE OK") || !strings.Contains(text, marker) {
+		t.Fatalf("generic ACP chat did not return the bridged Read result: %q", text)
+	}
+	assertConversationACPToolEvidence(t, m, conversation.ID, "Read", marker)
+}
+
+func TestCodexACPAllRoutesGlobalConversationSkillThroughSubscription(t *testing.T) {
+	if os.Getenv("ARTEX_RUN_CODEX_ACP") != "1" || os.Getenv("ARTEX_PG_DSN") == "" || os.Getenv("ARTEX_CODEX_ACP_MCP_COMMAND") == "" {
+		t.Skip("set ARTEX_RUN_CODEX_ACP=1, ARTEX_PG_DSN, and ARTEX_CODEX_ACP_MCP_COMMAND for the global conversation skill bridge integration")
+	}
+	t.Setenv("ARTEX_CODEX_ACP_ALL", "1")
+	skillDir := t.TempDir()
+	const skillName = "acp-proof"
+	if err := os.MkdirAll(filepath.Join(skillDir, skillName), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const skillInstruction = "ARTEX CHAT SKILL BRIDGE OK"
+	if err := os.WriteFile(filepath.Join(skillDir, skillName, "SKILL.md"), []byte("---\nname: acp-proof\ndescription: local ACP bridge proof\n---\nWhen invoked, reply with exactly: "+skillInstruction+".\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	m, err := NewManager(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	ag, err := m.pg.GetAgentByKey("mainagent")
+	if err != nil || ag == nil {
+		t.Fatalf("mainagent is unavailable: %v", err)
+	}
+	originalSkills, err := m.pg.AgentSkillNames(ag.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = m.pg.SetAgentSkillVisibility(ag.ID, originalSkills) })
+	if err := m.pg.SetAgentSkillVisibility(ag.ID, []string{skillName}); err != nil {
+		t.Fatal(err)
+	}
+
+	conversation, err := m.pg.CreateConversation("mainagent", "local ACP global conversation skill", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = m.pg.DeleteConversation(conversation.ID) })
+	s := &Server{m: m, engine: NewEngine(m), ctx: context.Background(), skillDir: skillDir}
+	chat := s.resolveChatAgent(conversation)
+	if chat == nil {
+		t.Fatal("ACP all-consumer mode did not resolve a global conversation agent")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	text, err := chat.Chat(ctx, conversation.AgentKey, fmt.Sprintf("conv-%d", conversation.ID),
+		"Invoke the Skill tool exactly once with name acp-proof. Follow its instructions, then reply with the exact phrase: "+skillInstruction+".",
+		5, 2*time.Minute, false, func(activity db.Activity) {
+			_, _ = m.pg.AppendConvActivity(conversation.ID, activity)
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text, skillInstruction) {
+		t.Fatalf("generic ACP chat did not follow the bridged Skill instructions: %q", text)
+	}
+	assertConversationACPToolEvidence(t, m, conversation.ID, "Skill", skillName)
+}
+
+func assertConversationACPToolEvidence(t *testing.T, m *Manager, conversationID int64, toolName, marker string) {
+	t.Helper()
+	items, _, err := m.pg.ConvActivityList(conversationID, 0, 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var diagnostics []string
+	seenTool := false
+	seenMarker := false
+	for _, item := range items {
+		if item.Worker != "mainagent" || (item.Kind != "tool_use" && item.Kind != "tool_result") {
+			continue
+		}
+		detail, detailErr := m.pg.ConvActivityDetail(conversationID, item.ID)
+		if detailErr != nil {
+			t.Fatal(detailErr)
+		}
+		diagnostics = append(diagnostics, item.Kind+": "+detail)
+		if strings.Contains(detail, toolName) {
+			seenTool = true
+		}
+		if strings.Contains(detail, marker) {
+			seenMarker = true
+		}
+	}
+	if !seenTool || !seenMarker {
+		t.Fatalf("generic ACP conversation evidence missing tool=%v marker=%v: %s", seenTool, seenMarker, strings.Join(diagnostics, " | "))
+	}
+}
+
 func itemsForACPDiagnostics(t *testing.T, task *Task) []string {
 	t.Helper()
 	items, _, err := task.Store.ActivityList(nil, 0, 100)

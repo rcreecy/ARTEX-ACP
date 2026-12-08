@@ -160,13 +160,47 @@ func (s *Server) codexACPChatAgent(c *db.Conversation) *agent.ChatAgent {
 	if err := os.MkdirAll(workDir, 0o700); err != nil {
 		return nil
 	}
+	sessionID := fmt.Sprintf("conv-%d", c.ID)
+	sessionWorkDir := filepath.Join(s.m.dir, "sessions", sessionID)
+	if err := os.MkdirAll(sessionWorkDir, 0o700); err != nil {
+		return nil
+	}
+	mcpCommand := strings.Fields(os.Getenv("ARTEX_CODEX_ACP_MCP_COMMAND"))
+	if len(mcpCommand) == 0 {
+		mcpCommand = []string{"artex-acp-mcp"}
+	}
 	provider := &codexacp.Provider{
-		Command:     codexACPCommand(false),
-		WorkingDir:  workDir,
-		SessionFile: filepath.Join(s.m.dir, "acp-sessions", key+".json"),
+		Command:           codexACPCommand(true),
+		WorkingDir:        sessionWorkDir,
+		SessionFile:       filepath.Join(s.m.dir, "acp-sessions", key+".json"),
+		MCPCommand:        mcpCommand,
+		MCPAgent:          c.AgentKey,
+		MCPDataDir:        sessionWorkDir,
+		MCPMode:           "chat",
+		MCPSkillDir:       s.skillDir,
+		MCPSessionID:      sessionID,
+		MCPConversationID: c.ID,
+		OnResult: func(result codexacp.Result) {
+			meta := func(kind string) []byte {
+				encoded, _ := json.Marshal(map[string]string{
+					"execution_backend": "codex-acp",
+					"conversation_id":   fmt.Sprintf("%d", c.ID),
+					"codex_session_id":  result.SessionID,
+					"evidence_kind":     kind,
+				})
+				return encoded
+			}
+			for _, detail := range result.ToolUses {
+				_, _ = s.m.pg.AppendConvActivity(c.ID, db.Activity{Worker: c.AgentKey, Kind: "tool_use", Summary: "ACP provider tool call", Detail: detail, Metadata: meta("tool_use")})
+			}
+			for _, detail := range result.ToolResults {
+				_, _ = s.m.pg.AppendConvActivity(c.ID, db.Activity{Worker: c.AgentKey, Kind: "tool_result", Summary: "ACP provider tool result", Detail: detail, Metadata: meta("tool_result")})
+			}
+		},
 	}
 	chat := agent.NewChatAgent(provider, "codex-acp", s.m.dir,
 		transcript.NewStore(filepath.Join(s.m.dir, "transcripts")), agent.Config{}.CompactionWindow())
+	chat.SetACPToolBridge(true)
 	chat.SetProxy(s.m.ProxyAddr(), s.m.ProxyCACert())
 	chat.SetWebSearch(s.m.WebSearchOpts())
 	chat.SetGuard(s.chatGuard())

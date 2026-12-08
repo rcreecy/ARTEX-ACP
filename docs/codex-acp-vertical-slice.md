@@ -19,7 +19,8 @@
 | Opt-in worker routing | `ARTEX_CODEX_ACP_WORKER=1` routes claimed worker intents through ACP; planner and Norma path remain default | implementation complete; end-to-end test added |
 | Opt-in planner routing | `ARTEX_CODEX_ACP_PLANNER=1` runs the planner loop through ACP + task-scoped MCP; existing Norma planner remains default | implementation complete; loop gate passes |
 | ARTEX restart reconciliation | Test closes/recreates the manager, reloads the task, resumes the persisted ACP session, and verifies context | test added; deployment run pending |
-| Norma compatibility | Existing `agent` and `db` tests pass; planner/worker/provider code is unchanged | complete |
+| Generic conversation tool bridge | `artex-chat-tools` reuses the existing Norma default/visible-skill/MCP/host-tool assembly; live ACP `Read` and `Skill` gates pass with conversation evidence | complete |
+| Norma compatibility | Existing `agent` and `db` tests pass; the legacy provider path remains unchanged when ACP routing is disabled | complete |
 
 ## Operation
 
@@ -55,6 +56,19 @@ ACP in this mode; side-question sessions use a separate persisted ACP session pe
 parent context, and global conversations use one per conversation. Explicit LLM
 configuration validation/test endpoints remain legacy diagnostics by design.
 
+Generic process-global conversation chat now exposes the same ARTEX/Norma tool
+assembly through a maintained ACP MCP session. The helper reuses the existing
+default tools, per-agent tool visibility, visible skills, configured MCP servers,
+host tools, and Guard/interceptor hooks; it does not create a second plugin or
+skill implementation. The MCP child receives the conversation ID, agent key,
+session ID, session working directory, skill directory, and existing PostgreSQL
+DSN. Tool-call and tool-result updates are written to the conversation activity
+stream with ACP session and backend provenance. Norma `Skill` results include
+their instruction payload as well as the acknowledgement so the ACP model sees
+the same follow-on instructions as the legacy path. Norma-deferred tools retain
+their `SearchExtraTools`/`ExecuteExtraTool` discovery and unlock contract at the
+MCP boundary instead of being exposed as an unrestricted second tool list.
+
 The PostgreSQL-backed worker-routing test creates one synthetic intent, claims it through the normal frontier, and verifies `done` plus a persisted ACP result:
 
 ```bash
@@ -88,6 +102,13 @@ ARTEX_RUN_CODEX_ACP=1 ARTEX_CODEX_ACP_ALL=1 \
   go test ./server -run TestCodexACPAllRoutesGlobalConversationThroughSubscription -v
 ```
 
+Generic conversation tool and skill parity gates:
+
+```bash
+ARTEX_RUN_CODEX_ACP=1 ARTEX_CODEX_ACP_ALL=1 \
+  go test ./server -run 'TestCodexACPAllRoutesGlobalConversation(Tools|Skill)ThroughSubscription$' -v
+```
+
 The adapter owns ACP framing, Codex App Server translation, authentication, and session lifecycle. ARTEX records the returned session ID in the result activity metadata and uses ACP `session/resume` on the next dispatch. ARTEX receives the structured ACP response and persists one terminal `worker=codex-acp`, `kind=result` activity through the existing activity funnel. No API key or separately billed provider is used by this path.
 
 ## Verification
@@ -117,7 +138,7 @@ execution path then resumes without a configuration migration. Code rollback is
 the isolated branch commit revert; the live `/home/ryanc/research/artex`
 deployment is not modified by this work.
 
-## Planner-tool bridge and remaining gaps
+## ACP MCP bridges and remaining gaps
 
 The maintained ACP adapter can launch stdio MCP servers. ARTEX now supplies the
 narrow `cmd/artex-acp-mcp` executable, which exposes the existing
@@ -137,8 +158,12 @@ default and preserves its existing lifecycle and provider contracts. With
 `ARTEX_CODEX_ACP_ALL=1`, goal decomposition, planner/worker task runtimes,
 main-agent task chat, compaction calls, side questions, and process-global
 conversation chat all resolve through the subscription-backed ACP provider.
-Global conversations use one persisted ACP session per conversation and retain
-the existing conversation transcript/activity persistence path. Unset the flag
-to restore every existing Norma provider route.
+Global conversations use one persisted ACP session per conversation, retain the
+existing conversation transcript/activity persistence path, and now bridge the
+generic Norma tool/skill surface through `artex-chat-tools`. The bridge has live
+coverage for a default `Read` tool and a visible `Skill`; configured visible MCP
+servers, host tools, and custom tools use the same assembly path but should be
+validated in deployment-specific regression runs before enabling destructive
+operations. Unset the flag to restore every existing Norma provider route.
 
 Session IDs now persist in activity metadata, cancellation/restart behavior is covered at the adapter boundary, and the DB-backed ARTEX manager-restart test has passed.

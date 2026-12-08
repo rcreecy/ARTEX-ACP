@@ -20,17 +20,21 @@ import (
 // messages into one ACP turn and converts the returned assistant text back into
 // normalized provider events.
 type Provider struct {
-	Command       []string
-	WorkingDir    string
-	SessionFile   string
-	TaskID        string
-	ExplorationID int64
-	MCPCommand    []string
-	MCPAgent      string
-	MCPDataDir    string
-	AllowCommands []string
-	Stderr        io.Writer
-	OnResult      func(Result)
+	Command           []string
+	WorkingDir        string
+	SessionFile       string
+	TaskID            string
+	ExplorationID     int64
+	MCPCommand        []string
+	MCPAgent          string
+	MCPDataDir        string
+	MCPMode           string
+	MCPSkillDir       string
+	MCPSessionID      string
+	MCPConversationID int64
+	AllowCommands     []string
+	Stderr            io.Writer
+	OnResult          func(Result)
 
 	mu      sync.Mutex
 	session string
@@ -97,6 +101,10 @@ func (p *Provider) mcpServers() []acp.McpServer {
 		{Name: "ARTEX_ACP_MCP_EXPLORATION_ID", Value: fmt.Sprintf("%d", p.ExplorationID)},
 		{Name: "ARTEX_ACP_MCP_DATA_DIR", Value: p.MCPDataDir},
 		{Name: "ARTEX_ACP_MCP_AGENT", Value: p.MCPAgent},
+		{Name: "ARTEX_ACP_MCP_MODE", Value: p.MCPMode},
+		{Name: "ARTEX_ACP_MCP_SKILL_DIR", Value: p.MCPSkillDir},
+		{Name: "ARTEX_ACP_MCP_SESSION_ID", Value: p.MCPSessionID},
+		{Name: "ARTEX_ACP_MCP_CONVERSATION_ID", Value: fmt.Sprintf("%d", p.MCPConversationID)},
 	}
 	if dsn := os.Getenv("ARTEX_PG_DSN"); dsn != "" {
 		env = append(env, acp.EnvVariable{Name: "ARTEX_PG_DSN", Value: dsn})
@@ -104,8 +112,12 @@ func (p *Provider) mcpServers() []acp.McpServer {
 	if os.Getenv("ARTEX_CODEX_ACP_DEBUG") == "1" {
 		env = append(env, acp.EnvVariable{Name: "ARTEX_ACP_MCP_DEBUG", Value: "1"})
 	}
+	name := "artex-" + p.MCPAgent + "-tools"
+	if p.MCPMode == "chat" {
+		name = "artex-chat-tools"
+	}
 	return []acp.McpServer{{Stdio: &acp.McpServerStdio{
-		Name:    "artex-" + p.MCPAgent + "-tools",
+		Name:    name,
 		Command: p.MCPCommand[0],
 		Args:    p.MCPCommand[1:],
 		Env:     env,

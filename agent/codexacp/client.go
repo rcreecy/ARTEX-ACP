@@ -17,16 +17,17 @@ import (
 )
 
 type Result struct {
-	SessionID string
-	Text      string
+	SessionID  string
+	Text       string
 	StopReason string
-	Usage     *acp.Usage
+	Usage      *acp.Usage
 }
 
 type Client struct {
 	Command    []string
 	WorkingDir string
 	Stderr     io.Writer
+	SessionID  string
 }
 
 func (c Client) Execute(ctx context.Context, prompt string) (Result, error) {
@@ -71,11 +72,17 @@ func (c Client) Execute(ctx context.Context, prompt string) (Result, error) {
 	if _, err := conn.Initialize(ctx, acp.InitializeRequest{ProtocolVersion: acp.ProtocolVersionNumber}); err != nil {
 		return Result{}, fmt.Errorf("codex ACP initialize: %w", err)
 	}
-	session, err := conn.NewSession(ctx, acp.NewSessionRequest{Cwd: c.WorkingDir, McpServers: []acp.McpServer{}})
-	if err != nil {
-		return Result{}, fmt.Errorf("codex ACP new session: %w", err)
+	sessionID := acp.SessionId(c.SessionID)
+	if c.SessionID == "" {
+		session, err := conn.NewSession(ctx, acp.NewSessionRequest{Cwd: c.WorkingDir, McpServers: []acp.McpServer{}})
+		if err != nil {
+			return Result{}, fmt.Errorf("codex ACP new session: %w", err)
+		}
+		sessionID = session.SessionId
+	} else if _, err := conn.ResumeSession(ctx, acp.ResumeSessionRequest{SessionId: sessionID, Cwd: c.WorkingDir, McpServers: []acp.McpServer{}}); err != nil {
+		return Result{}, fmt.Errorf("codex ACP resume session %s: %w", c.SessionID, err)
 	}
-	if _, err := conn.Prompt(ctx, acp.PromptRequest{SessionId: session.SessionId, Prompt: []acp.ContentBlock{acp.TextBlock(prompt)}}); err != nil {
+	if _, err := conn.Prompt(ctx, acp.PromptRequest{SessionId: sessionID, Prompt: []acp.ContentBlock{acp.TextBlock(prompt)}}); err != nil {
 		return Result{}, fmt.Errorf("codex ACP prompt: %w", err)
 	}
 	client.closeUpdates()
@@ -87,7 +94,7 @@ func (c Client) Execute(ctx context.Context, prompt string) (Result, error) {
 			text += update.Update.AgentMessageChunk.Content.Text.Text
 		}
 	}
-	return Result{SessionID: string(session.SessionId), Text: text, Usage: usage}, nil
+	return Result{SessionID: string(sessionID), Text: text, Usage: usage}, nil
 }
 
 type client struct {
@@ -115,13 +122,33 @@ func (c *client) closeUpdates() {
 		close(c.updates)
 	}
 }
-func (c *client) ReadTextFile(context.Context, acp.ReadTextFileRequest) (acp.ReadTextFileResponse, error) { return acp.ReadTextFileResponse{}, os.ErrPermission }
-func (c *client) WriteTextFile(context.Context, acp.WriteTextFileRequest) (acp.WriteTextFileResponse, error) { return acp.WriteTextFileResponse{}, os.ErrPermission }
-func (c *client) RequestPermission(context.Context, acp.RequestPermissionRequest) (acp.RequestPermissionResponse, error) { return acp.RequestPermissionResponse{Outcome: acp.NewRequestPermissionOutcomeCancelled()}, nil }
-func (c *client) CompleteElicitation(context.Context, acp.CompleteElicitationNotification) error { return acp.NewMethodNotFound(acp.ClientMethodElicitationComplete) }
-func (c *client) CreateElicitation(context.Context, acp.CreateElicitationRequest) (acp.CreateElicitationResponse, error) { return acp.CreateElicitationResponse{}, acp.NewMethodNotFound(acp.ClientMethodElicitationCreate) }
-func (c *client) CreateTerminal(context.Context, acp.CreateTerminalRequest) (acp.CreateTerminalResponse, error) { return acp.CreateTerminalResponse{}, os.ErrPermission }
-func (c *client) KillTerminal(context.Context, acp.KillTerminalRequest) (acp.KillTerminalResponse, error) { return acp.KillTerminalResponse{}, os.ErrPermission }
-func (c *client) TerminalOutput(context.Context, acp.TerminalOutputRequest) (acp.TerminalOutputResponse, error) { return acp.TerminalOutputResponse{}, os.ErrPermission }
-func (c *client) ReleaseTerminal(context.Context, acp.ReleaseTerminalRequest) (acp.ReleaseTerminalResponse, error) { return acp.ReleaseTerminalResponse{}, os.ErrPermission }
-func (c *client) WaitForTerminalExit(context.Context, acp.WaitForTerminalExitRequest) (acp.WaitForTerminalExitResponse, error) { return acp.WaitForTerminalExitResponse{}, os.ErrPermission }
+func (c *client) ReadTextFile(context.Context, acp.ReadTextFileRequest) (acp.ReadTextFileResponse, error) {
+	return acp.ReadTextFileResponse{}, os.ErrPermission
+}
+func (c *client) WriteTextFile(context.Context, acp.WriteTextFileRequest) (acp.WriteTextFileResponse, error) {
+	return acp.WriteTextFileResponse{}, os.ErrPermission
+}
+func (c *client) RequestPermission(context.Context, acp.RequestPermissionRequest) (acp.RequestPermissionResponse, error) {
+	return acp.RequestPermissionResponse{Outcome: acp.NewRequestPermissionOutcomeCancelled()}, nil
+}
+func (c *client) CompleteElicitation(context.Context, acp.CompleteElicitationNotification) error {
+	return acp.NewMethodNotFound(acp.ClientMethodElicitationComplete)
+}
+func (c *client) CreateElicitation(context.Context, acp.CreateElicitationRequest) (acp.CreateElicitationResponse, error) {
+	return acp.CreateElicitationResponse{}, acp.NewMethodNotFound(acp.ClientMethodElicitationCreate)
+}
+func (c *client) CreateTerminal(context.Context, acp.CreateTerminalRequest) (acp.CreateTerminalResponse, error) {
+	return acp.CreateTerminalResponse{}, os.ErrPermission
+}
+func (c *client) KillTerminal(context.Context, acp.KillTerminalRequest) (acp.KillTerminalResponse, error) {
+	return acp.KillTerminalResponse{}, os.ErrPermission
+}
+func (c *client) TerminalOutput(context.Context, acp.TerminalOutputRequest) (acp.TerminalOutputResponse, error) {
+	return acp.TerminalOutputResponse{}, os.ErrPermission
+}
+func (c *client) ReleaseTerminal(context.Context, acp.ReleaseTerminalRequest) (acp.ReleaseTerminalResponse, error) {
+	return acp.ReleaseTerminalResponse{}, os.ErrPermission
+}
+func (c *client) WaitForTerminalExit(context.Context, acp.WaitForTerminalExitRequest) (acp.WaitForTerminalExitResponse, error) {
+	return acp.WaitForTerminalExitResponse{}, os.ErrPermission
+}

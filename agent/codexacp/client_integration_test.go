@@ -29,3 +29,23 @@ func TestSubscriptionBackedCodexACP(t *testing.T) {
 		t.Fatal("ACP result did not include a session id")
 	}
 }
+
+func TestSubscriptionBackedCodexACPResumesSession(t *testing.T) {
+	if os.Getenv("ARTEX_RUN_CODEX_ACP") != "1" {
+		t.Skip("set ARTEX_RUN_CODEX_ACP=1 for the local authenticated Codex integration")
+	}
+	workdir := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	first, err := (Client{Command: []string{"/home/ryanc/.local/bin/codex-acp", "--sandbox=read-only"}, WorkingDir: workdir}).Execute(ctx, "Remember the token ARTEX SESSION CONTINUATION. Reply exactly: SESSION ONE OK.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := (Client{Command: []string{"/home/ryanc/.local/bin/codex-acp", "--sandbox=read-only"}, WorkingDir: workdir, SessionID: first.SessionID}).Execute(ctx, "Reply exactly: SESSION TWO OK, followed by the remembered token.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(second.Text, "SESSION TWO OK") || !strings.Contains(second.Text, "ARTEX SESSION CONTINUATION") {
+		t.Fatalf("session resume did not preserve context: %q", second.Text)
+	}
+}

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
@@ -22,7 +23,22 @@ func (e *Engine) ExecuteCodexACP(ctx context.Context, t *Task, prompt, workingDi
 	if len(command) == 0 {
 		command = []string{"codex-acp", "--sandbox=read-only"}
 	}
-	result, err := (codexacp.Client{Command: command, WorkingDir: workingDir}).Execute(ctx, prompt)
+	var sessionID string
+	if activities, _, listErr := t.Store.ActivityList(nil, 0, 1000); listErr == nil {
+		for i := len(activities) - 1; i >= 0; i-- {
+			if activities[i].Worker != "codex-acp" || len(activities[i].Metadata) == 0 {
+				continue
+			}
+			var meta struct {
+				SessionID string `json:"codex_session_id"`
+			}
+			if json.Unmarshal(activities[i].Metadata, &meta) == nil && meta.SessionID != "" {
+				sessionID = meta.SessionID
+				break
+			}
+		}
+	}
+	result, err := (codexacp.Client{Command: command, WorkingDir: workingDir, SessionID: sessionID}).Execute(ctx, prompt)
 	if err != nil {
 		activity := e.emitActivity(t, db.Activity{Worker: "codex-acp", Kind: "result", IsError: true, Summary: err.Error(), Detail: err.Error()})
 		return activity, err
@@ -31,6 +47,7 @@ func (e *Engine) ExecuteCodexACP(ctx context.Context, t *Task, prompt, workingDi
 	if text == "" {
 		text = "(Codex ACP completed without text output)"
 	}
-	activity := e.emitActivity(t, db.Activity{Worker: "codex-acp", Kind: "result", Summary: text, Detail: text})
+	metadata, _ := json.Marshal(map[string]string{"codex_session_id": result.SessionID})
+	activity := e.emitActivity(t, db.Activity{Worker: "codex-acp", Kind: "result", Summary: text, Detail: text, Metadata: metadata})
 	return activity, nil
 }

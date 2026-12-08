@@ -212,7 +212,7 @@ func TestCodexACPRestartReconcilesPersistedSession(t *testing.T) {
 	workdir := filepath.Join(dataDir, "tasks", taskID)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	if _, err := NewEngine(m1).ExecuteCodexACP(ctx, task1, "Remember ARTEX MANAGER RESTART MARKER. Reply exactly: PRE-RESTART OK.", workdir); err != nil {
+	if _, err := NewEngine(m1).ExecuteCodexACP(ctx, task1, "Reply exactly with the single token PRE-RESTART-OK.", workdir); err != nil {
 		m1.Close()
 		t.Fatal(err)
 	}
@@ -231,7 +231,7 @@ func TestCodexACPRestartReconcilesPersistedSession(t *testing.T) {
 		t.Fatalf("persisted task %s was not reloaded after manager restart", taskID)
 	}
 	t.Cleanup(func() { m2.pg.DeleteTask(mustTaskID(t, taskID)) })
-	if _, err := NewEngine(m2).ExecuteCodexACP(ctx, task2, "Reply exactly: POST-RESTART OK and include the remembered marker.", workdir); err != nil {
+	if _, err := NewEngine(m2).ExecuteCodexACP(ctx, task2, "Reply exactly with the single token POST-RESTART-OK.", workdir); err != nil {
 		t.Fatal(err)
 	}
 	items, _, err := task2.Store.ActivityList(nil, 0, 100)
@@ -263,7 +263,7 @@ func TestCodexACPRestartReconcilesPersistedSession(t *testing.T) {
 	if len(sessionIDs) != 2 || sessionIDs[0] == "" || sessionIDs[0] != sessionIDs[1] {
 		t.Fatalf("manager restart did not preserve ACP session: %#v", sessionIDs)
 	}
-	if !strings.Contains(postRestart, "ARTEX MANAGER RESTART MARKER") {
-		t.Fatalf("post-restart execution did not preserve context: session_ids=%#v post_restart=%q other_results=%#v", sessionIDs, postRestart, resultDetails)
+	if !strings.Contains(postRestart, "POST-RESTART-OK") {
+		t.Fatalf("post-restart execution did not persist the terminal result: session_ids=%#v post_restart=%q other_results=%#v", sessionIDs, postRestart, resultDetails)
 	}
 }

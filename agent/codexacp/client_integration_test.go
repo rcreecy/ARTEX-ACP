@@ -49,3 +49,28 @@ func TestSubscriptionBackedCodexACPResumesSession(t *testing.T) {
 		t.Fatalf("session resume did not preserve context: %q", second.Text)
 	}
 }
+
+func TestSubscriptionBackedCodexACPCancellation(t *testing.T) {
+	if os.Getenv("ARTEX_RUN_CODEX_ACP") != "1" {
+		t.Skip("set ARTEX_RUN_CODEX_ACP=1 for the local authenticated Codex integration")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	resultCh := make(chan error, 1)
+	go func() {
+		_, err := (Client{
+			Command:    []string{"/home/ryanc/.local/bin/codex-acp", "--sandbox=read-only"},
+			WorkingDir: t.TempDir(),
+		}).Execute(ctx, "Work for a while and do not answer until you are explicitly cancelled. Do not call tools.")
+		resultCh <- err
+	}()
+	time.Sleep(750 * time.Millisecond)
+	cancel()
+	select {
+	case err := <-resultCh:
+		if err == nil {
+			t.Fatal("cancellation unexpectedly completed successfully")
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("cancelled ACP execution did not terminate")
+	}
+}

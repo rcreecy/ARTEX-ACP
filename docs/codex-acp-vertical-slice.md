@@ -9,6 +9,7 @@
 | Subscription-backed ACP turn | `ARTEX_RUN_CODEX_ACP=1 go test ./agent/codexacp -run TestSubscriptionBackedCodexACP -v`; Codex CLI 0.174.0, ChatGPT auth, read-only sandbox | complete |
 | ARTEX result persistence path | `Engine.ExecuteCodexACP` calls the existing `emitActivity`/`ExplorationStore.AppendActivity` funnel; DB-backed integration test added | implementation complete; DB run pending deployment DSN |
 | Session continuation | Fresh adapter process resumed the prior session via ACP `session/resume`; prior context was recalled | complete |
+| Cancellation | Context cancellation terminated the adapter-backed execution within the bounded test timeout | complete |
 | Norma compatibility | Existing `agent` and `db` tests pass; planner/worker/provider code is unchanged | complete |
 
 ## Operation
@@ -42,4 +43,4 @@ Because the change is isolated and opt-in, rollback is either removing the two n
 
 ## Remaining gaps
 
-Sequential dispatch, cancellation reconciliation, restart recovery, evidence/coverage tool access, and planner/mandatory-consumer routing are subsequent gates. Session IDs now persist in activity metadata, but full restart reconciliation still requires the DB-backed test and lifecycle work.
+Evidence/coverage tool access and planner/mandatory-consumer routing are subsequent gates. Session IDs now persist in activity metadata, and cancellation/restart behavior is covered at the adapter boundary; full ARTEX restart reconciliation still requires the DB-backed lifecycle test.

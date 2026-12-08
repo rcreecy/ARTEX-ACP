@@ -13,6 +13,7 @@
 | Stale-session recovery | Rejected persisted session falls back to a fresh ACP session before prompt dispatch | complete |
 | Provenance metadata | Result activity records backend, ARTEX task ID, ACP session ID, and ACP stop reason | complete |
 | ARTEX sequential dispatch | Two persisted task executions share one ACP session and the second recalls prior context | test added; deployment run pending |
+| Controlled synthetic tools | Terminal capability is advertised only with an explicit command allowlist; `printf` execution passed and `sh` was rejected | complete |
 | Norma compatibility | Existing `agent` and `db` tests pass; planner/worker/provider code is unchanged | complete |
 
 ## Operation
@@ -24,6 +25,8 @@ codex-acp --sandbox=read-only
 ```
 
 `ARTEX_CODEX_ACP_COMMAND` can override the command for a controlled local installation. Keep the read-only sandbox for synthetic verification.
+
+Controlled terminal access is disabled by default. For a local synthetic probe only, set `ARTEX_CODEX_ACP_ALLOW_COMMANDS=printf` (comma-separated command names are supported). Commands run with a minimal `PATH`, the task working directory, no inherited environment, and a working-directory boundary. Shell interpreters and network tools must not be allowlisted.
 
 The adapter owns ACP framing, Codex App Server translation, authentication, and session lifecycle. ARTEX records the returned session ID in the result activity metadata and uses ACP `session/resume` on the next dispatch. ARTEX receives the structured ACP response and persists one terminal `worker=codex-acp`, `kind=result` activity through the existing activity funnel. No API key or separately billed provider is used by this path.
 

@@ -23,6 +23,12 @@ func (e *Engine) ExecuteCodexACP(ctx context.Context, t *Task, prompt, workingDi
 	if len(command) == 0 {
 		command = []string{"codex-acp", "--sandbox=read-only"}
 	}
+	var allowCommands []string
+	for _, name := range strings.Split(os.Getenv("ARTEX_CODEX_ACP_ALLOW_COMMANDS"), ",") {
+		if name = strings.TrimSpace(name); name != "" {
+			allowCommands = append(allowCommands, name)
+		}
+	}
 	var sessionID string
 	if activities, _, listErr := t.Store.ActivityList(nil, 0, 1000); listErr == nil {
 		for i := len(activities) - 1; i >= 0; i-- {
@@ -38,7 +44,7 @@ func (e *Engine) ExecuteCodexACP(ctx context.Context, t *Task, prompt, workingDi
 			}
 		}
 	}
-	result, err := (codexacp.Client{Command: command, WorkingDir: workingDir, SessionID: sessionID}).Execute(ctx, prompt)
+	result, err := (codexacp.Client{Command: command, WorkingDir: workingDir, SessionID: sessionID, AllowCommands: allowCommands}).Execute(ctx, prompt)
 	if err != nil {
 		activity := e.emitActivity(t, db.Activity{Worker: "codex-acp", Kind: "result", IsError: true, Summary: err.Error(), Detail: err.Error()})
 		return activity, err

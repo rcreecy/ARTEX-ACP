@@ -49,6 +49,8 @@ func (c Client) Execute(ctx context.Context, prompt string) (Result, error) {
 	cmd.Dir = c.WorkingDir
 	if c.Stderr != nil {
 		cmd.Stderr = c.Stderr
+	} else if os.Getenv("ARTEX_CODEX_ACP_DEBUG") == "1" {
+		cmd.Stderr = os.Stderr
 	} else {
 		cmd.Stderr = io.Discard
 	}

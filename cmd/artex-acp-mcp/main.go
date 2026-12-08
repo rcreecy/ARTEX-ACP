@@ -45,7 +45,9 @@ func run() error {
 	tools := agent.NewToolSet(d.Exploration(explorationID), "planner")
 	tools.SetTaskID(taskID)
 	mcpServer := server.NewMCPServer("artex-planner-tools", "0.1.0")
-	for _, tool := range tools.PlannerTools() {
+	plannerTools := tools.PlannerTools()
+	fmt.Fprintf(os.Stderr, "artex-acp-mcp: task=%d exploration=%d tools=%d\n", taskID, explorationID, len(plannerTools))
+	for _, tool := range plannerTools {
 		if err := addTool(mcpServer, tool); err != nil {
 			return err
 		}

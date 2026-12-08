@@ -148,6 +148,46 @@ func TestCodexACPToolEvidencePersistsThroughARTEX(t *testing.T) {
 	}
 }
 
+func TestCodexACPMCPPlannerToolEvidencePersists(t *testing.T) {
+	if os.Getenv("ARTEX_RUN_CODEX_ACP") != "1" || os.Getenv("ARTEX_PG_DSN") == "" || os.Getenv("ARTEX_CODEX_ACP_MCP_COMMAND") == "" {
+		t.Skip("set ARTEX_RUN_CODEX_ACP=1, ARTEX_PG_DSN, and ARTEX_CODEX_ACP_MCP_COMMAND for the local MCP bridge integration")
+	}
+	t.Setenv("ARTEX_CODEX_ACP_MCP", "1")
+	m, err := NewManager(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	task, err := m.CreateTask("local ACP MCP bridge", "call the task-scoped planner tool", nil, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { m.pg.DeleteTask(mustTaskID(t, task.ID)) })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	if _, err := NewEngine(m).ExecuteCodexACP(ctx, task, "Call the ARTEX planner tool graph_overview exactly once. Then reply with exactly: ARTEX MCP BRIDGE OK.", t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	items, _, err := task.Store.ActivityList(nil, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range items {
+		if item.Worker != "codex-acp" || item.Kind != "tool_use" {
+			continue
+		}
+		detail, detailErr := task.Store.ActivityDetail(item.ID)
+		if detailErr != nil {
+			t.Fatal(detailErr)
+		}
+		if strings.Contains(detail, "graph_overview") {
+			return
+		}
+	}
+	t.Fatalf("persisted ACP MCP tool evidence not found in %d activity records", len(items))
+}
+
 func TestCodexACPOptInWorkerIntentEndToEnd(t *testing.T) {
 	if os.Getenv("ARTEX_RUN_CODEX_ACP") != "1" || os.Getenv("ARTEX_PG_DSN") == "" {
 		t.Skip("set ARTEX_RUN_CODEX_ACP=1 and ARTEX_PG_DSN for the local authenticated ARTEX integration")

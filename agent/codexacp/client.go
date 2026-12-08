@@ -47,6 +47,7 @@ func (c Client) Execute(ctx context.Context, prompt string) (Result, error) {
 	}
 	cmd := exec.CommandContext(ctx, c.Command[0], c.Command[1:]...)
 	cmd.Dir = c.WorkingDir
+	configureProcess(cmd)
 	if c.Stderr != nil {
 		cmd.Stderr = c.Stderr
 	} else if os.Getenv("ARTEX_CODEX_ACP_DEBUG") == "1" {
@@ -72,9 +73,7 @@ func (c Client) Execute(ctx context.Context, prompt string) (Result, error) {
 	conn := acp.NewClientSideConnection(client, stdin, stdout)
 	closeProcess := func() error {
 		_ = stdin.Close()
-		if cmd.Process != nil {
-			_ = cmd.Process.Kill()
-		}
+		terminateProcessTree(cmd)
 		return cmd.Wait()
 	}
 	defer closeProcess()

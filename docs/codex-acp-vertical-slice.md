@@ -73,4 +73,6 @@ Because the change is isolated and opt-in, rollback is either removing the two n
 
 ## Remaining gaps
 
-Evidence/coverage tool access and planner/mandatory-consumer routing are subsequent gates. Session IDs now persist in activity metadata, and cancellation/restart behavior is covered at the adapter boundary; full ARTEX restart reconciliation still requires the DB-backed lifecycle test.
+Planner and remaining mandatory-consumer routing remain open. The planner currently depends on Norma `agentcore` for an ARTEX domain-tool session (`add_intent`, `prove_goal`, graph/asset queries, steering, and evidence recording). ACP provides session prompts, terminal operations, and session updates, but no compatible `llm.Provider` stream or ARTEX tool dispatcher. A direct text-only planner substitution would lose task/evidence contracts, so it is not enabled. A future narrow bridge must translate ACP tool calls into the existing ARTEX tool set and preserve planner result semantics before planner routing can be considered.
+
+Session IDs now persist in activity metadata, cancellation/restart behavior is covered at the adapter boundary, and the DB-backed ARTEX manager-restart test has passed.

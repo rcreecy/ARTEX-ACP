@@ -11,6 +11,7 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/norma/llm"
 )
 
 func TestCodexACPSyntheticTaskPersistsResult(t *testing.T) {
@@ -381,6 +382,46 @@ func TestCodexACPPlannerCancellationPreservesTask(t *testing.T) {
 	}
 	if task.Status == "done" || task.Status == "failed" {
 		t.Fatalf("canceled ACP planner changed task lifecycle to terminal state: %q", task.Status)
+	}
+}
+
+func TestCodexACPAllRoutesGoalDecompositionThroughSubscription(t *testing.T) {
+	if os.Getenv("ARTEX_RUN_CODEX_ACP") != "1" || os.Getenv("ARTEX_PG_DSN") == "" || os.Getenv("ARTEX_CODEX_ACP_MCP_COMMAND") == "" {
+		t.Skip("set ARTEX_RUN_CODEX_ACP=1, ARTEX_PG_DSN, and ARTEX_CODEX_ACP_MCP_COMMAND for the all-consumer ACP integration")
+	}
+	t.Setenv("ARTEX_CODEX_ACP_ALL", "1")
+	m, err := NewManager(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	task, err := m.CreateTask("local ACP goal decomposition", "seed one safe local verification goal", nil, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { m.pg.DeleteTask(mustTaskID(t, task.ID)) })
+
+	s := &Server{m: m, engine: NewEngine(m)}
+	runtime := &taskLLMRuntime{s: s, taskID: task.ID, agentKey: "goals"}
+	selection, err := runtime.current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	_, _, _, err = selection.provider.Complete(ctx, llm.CompletionRequest{
+		System:   []string{"You are the ARTEX goal decomposer."},
+		Messages: []llm.Message{llm.UserText("Call set_goals exactly once with one final goal: confirm the local synthetic verification completed. Do not merely describe it.")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	goals, err := task.Store.ListByKind(db.KindGoal, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(goals) == 0 {
+		t.Fatal("ACP all-consumer provider did not persist a decomposed goal")
 	}
 }
 

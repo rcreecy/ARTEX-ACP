@@ -10,12 +10,14 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/agent/codexacp"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/llmrec"
 	"github.com/Autumn-27/artex/sidequestion"
@@ -186,6 +188,27 @@ func (s *Server) cancelWorkerSide(taskID string, expID, iid int64) {
 }
 
 func (s *Server) sideProvider(model sidequestion.Model) (llm.Provider, error) {
+	return s.sideProviderFor(model, sidequestion.Parent{})
+}
+
+func (s *Server) sideProviderFor(model sidequestion.Model, parent sidequestion.Parent) (llm.Provider, error) {
+	if codexACPAllEnabled() {
+		key := parent.Key()
+		workDir := filepath.Join(s.m.dir, "side", key)
+		_ = os.MkdirAll(workDir, 0o700)
+		command := strings.Fields(os.Getenv("ARTEX_CODEX_ACP_COMMAND"))
+		if len(command) == 0 {
+			command = []string{"codex-acp", "--sandbox=read-only", "--mcp-approval-policy=allow"}
+		}
+		return &codexacp.Provider{
+			Command:       command,
+			WorkingDir:    workDir,
+			SessionFile:   filepath.Join(s.m.dir, "acp-sessions", "side-"+key+".json"),
+			TaskID:        strconv.FormatInt(parent.TaskID, 10),
+			ExplorationID: parent.ExplorationID,
+			MCPDataDir:    workDir,
+		}, nil
+	}
 	var p llm.Provider
 	var cfg agent.Config
 	var ok bool
@@ -328,7 +351,7 @@ func (s *Server) handleSideQuestions(w http.ResponseWriter, r *http.Request, p s
 		}
 		var meta any
 		if snap != nil {
-			_, modelErr := s.sideProvider(snap.Model)
+			_, modelErr := s.sideProviderFor(snap.Model, p)
 			reason := ""
 			if modelErr != nil {
 				reason = modelErr.Error()
@@ -373,7 +396,7 @@ func (s *Server) handleSideQuestions(w http.ResponseWriter, r *http.Request, p s
 		writeErr(w, 409, "尚无上下文快照，请先运行主 Agent")
 		return
 	}
-	provider, err := s.sideProvider(snap.Model)
+	provider, err := s.sideProviderFor(snap.Model, p)
 	if err != nil {
 		writeErr(w, 409, err.Error())
 		return
